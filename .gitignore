@@ -1,0 +1,37 @@
+# Operating System files
+.DS_Store
+Thumbs.db
+*.tmp
+
+# IDEs and Editors
+.vscode/
+.idea/
+.qoder/
+*.swp
+*.swo
+
+# Environment Files (Keep examples only)
+**/.env
+**/.env.production
+!**/.env.example
+!**/.env.production.example
+
+# Node / Frontend
+**/node_modules/
+**/dist/
+**/dist-ssr/
+**/*.local
+**/dist.zip
+**/*_backup.*
+
+# Backend / Laravel
+**/vendor/
+**/storage/logs/*.log
+**/storage/framework/cache/data/*
+**/storage/framework/sessions/*
+**/storage/framework/views/*
+studio-backend/public/storage
+studio-backend/public/test.php
+studio-backend/fix.php
+studio-backend/test-hostinger-prefix.php
+studio-backend/test_stats.php

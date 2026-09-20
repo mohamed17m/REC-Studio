@@ -1,0 +1,14 @@
+Options -MultiViews
+RewriteEngine On
+
+# Allow actual files and directories (assets, images, etc.)
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Pass /api/ requests through to the api/ subfolder (Laravel)
+RewriteCond %{REQUEST_URI} ^/api/
+RewriteRule ^ - [L]
+
+# Send all other requests to React (index.html) for SPA routing
+RewriteRule ^ /index.html [L]
