@@ -5,6 +5,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import CryptoJS from 'crypto-js';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import TaskAssignmentsSelector, { createDefaultTaskAssignments, validateTaskAssignments } from '../components/tasks/TaskAssignmentsSelector';
 import { Doughnut } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -22,6 +23,7 @@ export default function SessionsPage() {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [modalStep, setModalStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [isNewClient, setIsNewClient] = useState(false);
   const [estimatedTotal, setEstimatedTotal] = useState(0);
@@ -32,10 +34,11 @@ export default function SessionsPage() {
   };
 
   const [form, setForm] = useState({
-    client_id: '', client_name: '', client_phone: '', category_id: '', session_date: getTodayStr(), start_time: '', end_time: '', discount: '', amount_paid: '', notes: '', client_package_id: '', package_deducted_hours: '', new_package_id: '', new_package_amount_paid: ''
+    client_id: '', client_name: '', client_phone: '', category_id: '', session_date: getTodayStr(), start_time: '', end_time: '', discount: '', amount_paid: '', notes: '', client_package_id: '', package_deducted_hours: '', new_package_id: '', new_package_amount_paid: '', create_montir_task: true, task_assignments: createDefaultTaskAssignments('session')
   });
   const [clientPackages, setClientPackages] = useState([]);
   const [packages, setPackages] = useState([]);
+  const [assignableUsers, setAssignableUsers] = useState([]);
   const [packageMode, setPackageMode] = useState('normal');
   const [reelsCount, setReelsCount] = useState(1);
   const [clientSearch, setClientSearch] = useState('');
@@ -73,6 +76,7 @@ export default function SessionsPage() {
     try {
       await api.put(`/sessions/${editingSession.id}`, {
         total_price: Number(editingSession.total_price),
+        discount: Number(editingSession.discount || 0),
         amount_paid: Number(editingSession.amount_paid),
         notes: editingSession.notes
       });
@@ -88,13 +92,14 @@ export default function SessionsPage() {
 
   const fetchDeps = async () => {
     try {
-      const [clientsRes, catsRes, cpRes, pkgsRes] = await Promise.all([
-        api.get('/clients?all=1'), api.get('/categories'), api.get('/client-packages'), api.get('/packages')
+      const [clientsRes, catsRes, cpRes, pkgsRes, usersRes] = await Promise.all([
+        api.get('/clients?all=1'), api.get('/categories'), api.get('/client-packages'), api.get('/packages'), api.get('/notes/assignable-users')
       ]);
       setClients(clientsRes.data.data || clientsRes.data);
       setCategories(catsRes.data);
       setClientPackages(cpRes.data.filter(cp => !cp.is_completed));
       setPackages(pkgsRes.data.filter(p => p.is_active));
+      setAssignableUsers(usersRes.data?.users || []);
     } catch (e) {}
   };
 
@@ -223,6 +228,15 @@ export default function SessionsPage() {
         endDt = `${nextDayStr} ${form.end_time}:00`;
       }
 
+      if (form.create_montir_task) {
+        const assignErr = validateTaskAssignments(form.task_assignments);
+        if (assignErr) {
+          toast.error(assignErr);
+          setSaving(false);
+          return;
+        }
+      }
+
       const payload = {
         client_id: parseInt(finalClientId),
         category_id: packageMode !== 'normal' ? null : parseInt(form.category_id),
@@ -232,6 +246,8 @@ export default function SessionsPage() {
         discount: form.discount ? Number(form.discount) : 0,
         amount_paid: form.amount_paid ? Number(form.amount_paid) : 0,
         notes: form.notes,
+        create_montir_task: form.create_montir_task,
+        task_assignments: form.create_montir_task ? form.task_assignments : null,
         ...(isReels ? { reels_count: reelsCount, duration_hours: reelsCount } : {}),
       };
 
@@ -255,11 +271,12 @@ export default function SessionsPage() {
       }
 
       await api.post('/sessions', payload);
-      toast.success('تم إنشاء الجلسة بنجاح');
+      toast.success(form.create_montir_task ? 'تم إنشاء الجلسة بنجاح' : 'تم تسجيل الجلسة بدون إنشاء مهمة مونتير');
       setShowModal(false);
+      setModalStep(1);
       setIsNewClient(false);
       setReelsCount(1);
-      setForm({...form, client_name: '', client_phone: '', amount_paid: '', client_package_id: '', package_deducted_hours: '', new_package_id: '', new_package_amount_paid: '', session_date: getTodayStr()}); // reset
+      setForm({...form, client_name: '', client_phone: '', amount_paid: '', client_package_id: '', package_deducted_hours: '', new_package_id: '', new_package_amount_paid: '', session_date: getTodayStr(), create_montir_task: true, task_assignments: createDefaultTaskAssignments('session')}); // reset
       setPackageMode('normal');
       setEstimatedTotal(0);
       fetchSessions();
@@ -359,7 +376,7 @@ export default function SessionsPage() {
           <h2 className="page-title">إدارة الجلسات</h2>
           <p className="page-subtitle">إنشاء وتتبع جلسات العمل</p>
         </div>
-        <button className="btn btn-primary" onClick={() => { setShowModal(true); setClientSearch(''); setShowClientDropdown(false); setForm(prev => ({...prev, session_date: getTodayStr()})); }} id="add-session-btn">+ جلسة جديدة</button>
+        <button className="btn btn-primary" onClick={() => { setShowModal(true); setModalStep(1); setClientSearch(''); setShowClientDropdown(false); setForm(prev => ({...prev, session_date: getTodayStr(), create_montir_task: true, task_assignments: createDefaultTaskAssignments('session')})); }} id="add-session-btn">+ جلسة جديدة</button>
       </div>
 
       {/* Stats Section */}
@@ -458,70 +475,55 @@ export default function SessionsPage() {
           </div>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: 'var(--space-lg)' }}>
-          {sessions.map(session => (
-            <div key={session.id} className="card" style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: 'var(--space-lg)' }}>
-              <div style={{ display: 'flex', justifySelf: 'stretch', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-md)' }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <span className={`badge badge-${session.status}`}>{statusLabels[session.status]}</span>
-                  <button 
-                    className="btn-icon" 
-                    style={{ 
-                      width: '32px', height: '32px', 
-                      background: 'rgba(59, 130, 246, 0.15)', 
-                      border: '1.5px solid rgba(59, 130, 246, 0.4)',
-                      borderRadius: '10px',
-                      fontSize: '16px',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      cursor: 'pointer',
-                      transition: 'all 0.2s ease',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.05)'
-                    }}
-                    onClick={() => setEditingSession(session)}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = 'rgba(59, 130, 246, 0.25)';
-                      e.currentTarget.style.transform = 'scale(1.05)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'rgba(59, 130, 246, 0.15)';
-                      e.currentTarget.style.transform = 'scale(1)';
-                    }}
-                    title="تعديل بيانات الجلسة"
-                  >✏️</button>
+        <div className="sessions-cards-grid">
+          {sessions.map(session => {
+            const clientName = session.client?.name || 'عميل غير محدد';
+            const clientInitial = clientName.trim().charAt(0) || '؟';
+            const netSessionPrice = Math.max(0, Number(session.total_price || 0) - Number(session.discount || 0));
+            return (
+            <div key={session.id} className="card session-card">
+              <div className="session-card-head">
+                <div className="session-card-client">
+                  <div className="session-card-avatar">{clientInitial}</div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="session-card-name" title={clientName}>{clientName}</div>
+                    <span className="badge" style={{ background: 'var(--color-primary-soft)', color: 'var(--color-primary)', marginTop: '4px' }}>
+                      🏷️ {session.client_package ? `باقة: ${session.client_package.package?.name}` : (session.category?.name || 'بدون فئة')}
+                    </span>
+                  </div>
                 </div>
-                <span className="badge badge-completed">{session.points_earned} نقطة ولاء</span>
-              </div>
-              
-              <div style={{ fontWeight: 700, fontSize: '1.2rem', marginBottom: 'var(--space-xs)', color: 'var(--color-text)' }}>
-                العميل: {session.client?.name || 'عميل غير محدد'}
+                <div className="session-card-badges">
+                  <span className={`badge badge-${session.status}`}>{statusLabels[session.status]}</span>
+                  <span className="badge" style={{ background: 'rgba(139, 92, 246, 0.12)', color: '#8B5CF6' }}>
+                    ⭐ {session.points_earned} نقطة
+                  </span>
+                </div>
               </div>
 
-              <div style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--font-size-sm)', marginBottom: 'var(--space-lg)', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <span className="badge" style={{ background: 'var(--color-primary-soft)', color: 'var(--color-primary)', fontWeight: 'bold' }}>
-                  🏷️ {session.client_package ? `باقة: ${session.client_package.package?.name}` : (session.category?.name || 'بدون فئة')}
-                </span>
+              <div className="session-card-meta">
                 <span>
                   📅 {session.session_date ? new Date(session.session_date).toLocaleDateString('ar-EG', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Africa/Cairo' }) : '—'}
-                  {' | '}
-                  ⏱ {session.start_time ? new Date(session.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' }) : ''} - {session.end_time ? new Date(session.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' }) : ''}
+                </span>
+                <span dir="ltr">
+                  ⏰ {session.start_time ? new Date(session.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' }) : ''} – {session.end_time ? new Date(session.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' }) : ''}
                 </span>
               </div>
-              
-              <div style={{ flex: 1 }}></div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-sm)', marginBottom: 'var(--space-md)' }}>
-                <div style={{ background: 'var(--color-background-soft)', padding: 'var(--space-sm)', borderRadius: 'var(--radius-md)', textAlign: 'center' }}>
-                  <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: '4px' }}>⏱️ المدة</div>
-                  <div style={{ fontWeight: 'bold', fontSize: '1rem', color: 'var(--color-text)' }}>{Number(session.duration_hours).toFixed(2)} ساعة</div>
+              <div className="session-card-metrics">
+                <div className="session-metric-box">
+                  <div className="session-metric-label">⏱️ المدة</div>
+                  <div className="session-metric-val">{Number(session.duration_hours).toFixed(2)} س</div>
                 </div>
-                <div style={{ background: 'var(--color-background-soft)', padding: 'var(--space-sm)', borderRadius: 'var(--radius-md)', textAlign: 'center' }}>
-                  <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: '4px' }}>💵 الإجمالي</div>
-                  <div style={{ fontWeight: 'bold', fontSize: '1rem', color: 'var(--color-text)' }}>
-                    {session.client_package ? (
-                      <span style={{ color: 'var(--color-info)' }}>مخصومة بجلسة</span>
-                    ) : (
-                      `${Number(session.total_price).toLocaleString('ar-EG')} ج.م`
-                    )}
+                <div className="session-metric-box">
+                  <div className="session-metric-label">💵 الإجمالي</div>
+                  <div className="session-metric-val">
+                    {session.client_package ? 'من باقة' : `${netSessionPrice.toLocaleString('ar-EG')} ج.م`}
+                  </div>
+                </div>
+                <div className="session-metric-box">
+                  <div className="session-metric-label">💰 المدفوع</div>
+                  <div className="session-metric-val" style={{ color: 'var(--color-success)' }}>
+                    {session.client_package ? '—' : `${Number(session.amount_paid || 0).toLocaleString('ar-EG')} ج.م`}
                   </div>
                 </div>
               </div>
@@ -532,348 +534,591 @@ export default function SessionsPage() {
                   const remainingDebt = Number(cp.total_price) - Number(cp.amount_paid);
                   const remHours = Number(cp.total_hours) - Number(cp.used_hours);
                   return (
-                    <div style={{ 
-                      background: 'rgba(56, 189, 248, 0.05)', 
-                      border: '1px solid rgba(56, 189, 248, 0.2)', 
-                      borderRadius: 'var(--radius-md)', 
-                      padding: '12px', 
-                      marginBottom: 'var(--space-lg)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '8px'
-                    }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <div style={{ fontSize: '13px', color: '#38bdf8', fontWeight: 'bold' }}>
-                          📸 تم خصم: {Number(session.package_deducted_hours).toFixed(2)} ساعة في هذه الجلسة
-                        </div>
-                        <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-                          (الرصيد الحالي للباقة: متبقي {remHours} ساعة من أصل {Number(cp.total_hours)})
-                        </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div className="session-card-status-banner pkg">
+                        <span>📦 خصم: {Number(session.package_deducted_hours).toFixed(2)} س</span>
+                        <span>متبقي {remHours} / {Number(cp.total_hours)} س</span>
                       </div>
-                      
                       {remainingDebt > 0 ? (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', paddingTop: '8px', borderTop: '1px solid rgba(56, 189, 248, 0.1)' }}>
-                          <div style={{ fontWeight: 'bold', fontSize: '1.1rem', color: '#ff4b4b' }}>دين الباقة: {remainingDebt.toLocaleString('ar-EG')} ج.م</div>
-                          <button className="btn btn-primary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => setPaymentModal({ id: cp.id, remaining: remainingDebt })}>
-                            تسديد مبلغ
+                        <div className="session-card-status-banner debt">
+                          <span>⚠️ دين الباقة: {remainingDebt.toLocaleString('ar-EG')} ج.م</span>
+                          <button className="btn btn-primary btn-sm" style={{ padding: '3px 10px', fontSize: '12px' }} onClick={() => setPaymentModal({ id: cp.id, remaining: remainingDebt })}>
+                            تسديد
                           </button>
                         </div>
                       ) : (
-                        <div style={{ fontSize: '13px', color: 'var(--color-success)', fontWeight: 'bold' }}>
-                          ✅ تم تسديد ثمن هذه الباقة بالكامل
+                        <div className="session-card-status-banner paid">
+                          <span>✅ باقة مسددة بالكامل</span>
                         </div>
                       )}
                     </div>
                   );
                 })()
-              ) : session.remaining_amount > 0 ? (
-                <div style={{ 
-                  background: 'rgba(239, 68, 68, 0.1)', 
-                  border: '1px solid rgba(239, 68, 68, 0.3)', 
-                  borderRadius: 'var(--radius-md)', 
-                  padding: '12px', 
-                  marginBottom: 'var(--space-lg)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center'
-                }}>
-                  <div>
-                    <div style={{ fontSize: '13px', color: 'var(--color-danger)', opacity: 0.9 }}>المدفوع: {Number(session.amount_paid).toLocaleString('ar-EG')} ج.م</div>
-                    <div style={{ fontWeight: 'bold', fontSize: '1.2rem', color: '#ff4b4b', marginTop: '2px' }}>دين: {Number(session.remaining_amount).toLocaleString('ar-EG')} ج.م</div>
-                  </div>
-                  <div style={{ fontSize: '28px', opacity: 0.9 }}>⚠️</div>
-                </div>
               ) : (
-                <div style={{ 
-                  background: 'rgba(34, 197, 94, 0.1)', 
-                  border: '1px solid rgba(34, 197, 94, 0.2)',
-                  borderRadius: 'var(--radius-md)', 
-                  padding: '12px', 
-                  marginBottom: 'var(--space-lg)',
-                  display: 'flex',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  gap: '8px',
-                  color: 'var(--color-success)',
-                  fontWeight: 'bold',
-                  fontSize: '14px'
-                }}>
-                  ✅ تم الدفع بالكامل
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {Number(session.discount || 0) > 0 && (
+                    <div
+                      className="session-card-status-banner"
+                      style={{
+                        background: 'rgba(139, 92, 246, 0.08)',
+                        border: '1px solid rgba(139, 92, 246, 0.25)',
+                        color: '#7C3AED',
+                      }}
+                    >
+                      <span>🎁 خصم مطبق (من أصل {Number(session.total_price || 0).toLocaleString('ar-EG')} ج.م)</span>
+                      <strong>-{Number(session.discount).toLocaleString('ar-EG')} ج.م</strong>
+                    </div>
+                  )}
+                  {Number(session.remaining_amount) > 0 ? (
+                    <div className="session-card-status-banner debt">
+                      <span>⚠️ متبقي على العميل</span>
+                      <strong>{Number(session.remaining_amount).toLocaleString('ar-EG')} ج.م</strong>
+                    </div>
+                  ) : netSessionPrice === 0 && Number(session.discount || 0) > 0 ? (
+                    <div
+                      className="session-card-status-banner"
+                      style={{
+                        background: 'rgba(245, 158, 11, 0.1)',
+                        border: '1px solid rgba(245, 158, 11, 0.25)',
+                        color: 'var(--color-warning)',
+                      }}
+                    >
+                      <span>🎁 خصم كامل 100% — لا يوجد مبلغ مستحق</span>
+                    </div>
+                  ) : (
+                    <div className="session-card-status-banner paid">
+                      <span>✅ {Number(session.discount || 0) > 0 ? 'تم سداد الصافي بالكامل' : 'تم الدفع بالكامل'}</span>
+                    </div>
+                  )}
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: 'var(--space-sm)', marginTop: 'auto' }}>
-                {session.status === 'in_progress' && (
-                  <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => updateStatus(session.id, 'completed')}>✅ إكمال الجلسة</button>
-                )}
-                {session.status !== 'cancelled' && session.status !== 'completed' && (
-                  <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => updateStatus(session.id, 'cancelled')}>✕ إلغاء الجلسة</button>
-                )}
-                <button className={session.status === 'in_progress' || session.status === 'pending' ? 'btn btn-ghost' : 'btn btn-danger'} style={{ ...(session.status === 'in_progress' || session.status === 'pending' ? {} : { flex: 1 }) }} onClick={() => handleDelete(session.id)} title="حذف">🗑️ {user.role === 'super_admin' ? 'حذف' : 'طلب حذف'}</button>
+              <div className="session-card-footer">
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '6px 12px', fontSize: '12.5px' }}
+                    onClick={() => setEditingSession(session)}
+                  >
+                    ✏️ تعديل
+                  </button>
+                  {session.status === 'in_progress' && (
+                    <button type="button" className="btn btn-primary btn-sm" style={{ padding: '6px 12px', fontSize: '12.5px' }} onClick={() => updateStatus(session.id, 'completed')}>
+                      ✅ إكمال
+                    </button>
+                  )}
+                  {session.status !== 'cancelled' && session.status !== 'completed' && (
+                    <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '6px 12px', fontSize: '12.5px' }} onClick={() => updateStatus(session.id, 'cancelled')}>
+                      ✕ إلغاء
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn-soft-danger"
+                  onClick={() => handleDelete(session.id)}
+                >
+                  🗑️ {user.role === 'super_admin' ? 'حذف' : 'طلب حذف'}
+                </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      {showModal && (
+      {showModal && (() => {
+        const SESSION_STEPS = [
+          { num: 1, label: 'العميل والباقة' },
+          { num: 2, label: 'الموعد والفئة' },
+          { num: 3, label: 'الحساب المالي' },
+          { num: 4, label: 'المهام والتأكيد' },
+        ];
+        const selectedClientName = isNewClient
+          ? form.client_name
+          : (clients.find(c => c.id == form.client_id)?.name || '—');
+        const selectedPkgName = packageMode === 'existing'
+          ? (clientPackages.find(p => p.id == form.client_package_id)?.package?.name || 'باقة')
+          : packageMode === 'new_package'
+            ? (packages.find(p => p.id == form.new_package_id)?.name || 'باقة جديدة')
+            : (selectedCategory?.name || '—');
+        const netTotal = Math.max(0, estimatedTotal - Number(form.discount || 0));
+        const remainingDebt = Math.max(0, netTotal - Number(form.amount_paid || 0));
+
+        const validateStep = (stepNum) => {
+          if (stepNum === 1) {
+            if (isNewClient && (!form.client_name.trim() || !form.client_phone.trim())) {
+              toast.error('رجاءً أدخل اسم ورقم هاتف العميل');
+              return false;
+            }
+            if (!isNewClient && !form.client_id) {
+              toast.error('رجاءً اختر عميلاً من القائمة');
+              return false;
+            }
+            if (packageMode === 'existing' && !form.client_package_id) {
+              toast.error('اختر الباقة النشطة');
+              return false;
+            }
+            if (packageMode === 'new_package' && !form.new_package_id) {
+              toast.error('اختر الباقة المراد شراؤها');
+              return false;
+            }
+          }
+          if (stepNum === 2) {
+            if (packageMode === 'normal' && !form.category_id) {
+              toast.error('اختر الفئة');
+              return false;
+            }
+            if (!form.session_date) {
+              toast.error('التاريخ مطلوب');
+              return false;
+            }
+            if (!form.start_time || !form.end_time) {
+              toast.error('وقت البداية والنهاية مطلوبان');
+              return false;
+            }
+          }
+          return true;
+        };
+
+        const goNextStep = () => {
+          if (!validateStep(modalStep)) return;
+          setModalStep((s) => Math.min(4, s + 1));
+        };
+
+        const handleWizardSubmit = (e) => {
+          if (modalStep < 4) {
+            e.preventDefault();
+            goNextStep();
+            return;
+          }
+          handleSave(e);
+        };
+
+        return (
         <div className="modal-overlay" onClick={() => setShowModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal session-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="modal-title">جلسة جديدة</h3>
-              <button className="modal-close" onClick={() => setShowModal(false)}>✕</button>
-            </div>
-            <form onSubmit={handleSave}>
-              <div className="modal-body">
-                <div className="form-group">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                    <label className="form-label" style={{ marginBottom: 0 }}>العميل</label>
-                    <label style={{ fontSize: '13px', display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer', color: 'var(--color-primary)' }}>
-                      <input type="checkbox" checked={isNewClient} onChange={(e) => setIsNewClient(e.target.checked)} />
-                      عميل جديد؟
-                    </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div>
+                  <h3 className="modal-title">🎬 جلسة جديدة</h3>
+                  <div className="session-modal-subtitle">
+                    الخطوة {modalStep} من 4 — {SESSION_STEPS[modalStep - 1].label}
                   </div>
-                  
-                  {isNewClient ? (
-                    <div className="form-row" style={{ marginTop: '10px' }}>
-                      <div className="form-group" style={{ marginBottom: 0 }}>
-                        <input type="text" className="form-input" placeholder="اسم العميل" value={form.client_name} onChange={(e) => setForm({...form, client_name: e.target.value})} required={isNewClient} />
-                      </div>
-                      <div className="form-group" style={{ marginBottom: 0 }}>
-                        <input type="tel" className="form-input" placeholder="رقم الهاتف" value={form.client_phone} onChange={(e) => setForm({...form, client_phone: e.target.value})} dir="ltr" style={{ textAlign: 'right' }} required={isNewClient} />
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ position: 'relative' }}>
-                      <input
-                        type="text"
-                        className="form-input"
-                        placeholder="بحث بالاسم أو رقم التلفون..."
-                        value={form.client_id ? (clients.find(c => c.id == form.client_id)?.name || '') : clientSearch}
-                        onChange={(e) => {
-                          setClientSearch(e.target.value);
-                          setForm(prev => ({...prev, client_id: ''}));
-                          setShowClientDropdown(true);
-                        }}
-                        onFocus={() => {
-                          if (!form.client_id) {
-                            setClientSearch('');
-                            setShowClientDropdown(true);
-                          }
-                        }}
-                        onBlur={() => setTimeout(() => setShowClientDropdown(false), 200)}
-                        required={!isNewClient}
-                      />
-                      {form.client_id && (
+                </div>
+                {form.session_date && form.session_date < getTodayStr() && (
+                  <span className="badge badge-pending">📅 تاريخ قديم</span>
+                )}
+              </div>
+              <button type="button" className="modal-close" onClick={() => setShowModal(false)}>✕</button>
+            </div>
+
+            <div className="wizard-stepper">
+              {SESSION_STEPS.map((st) => {
+                const isActive = modalStep === st.num;
+                const isDone = modalStep > st.num;
+                return (
+                  <button
+                    key={st.num}
+                    type="button"
+                    className={`wizard-step-item ${isActive ? 'active' : ''} ${isDone ? 'done clickable' : ''}`}
+                    onClick={() => { if (isDone) setModalStep(st.num); }}
+                  >
+                    <span className="wizard-step-num">{isDone ? '✓' : st.num}</span>
+                    <span className="wizard-step-label">{st.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <form className="session-modal-form" onSubmit={(e) => { e.preventDefault(); if (modalStep < 4) goNextStep(); }}>
+              <div className="modal-body">
+                {modalStep === 1 && (
+                  <div className="session-section-card">
+                    <div className="session-section-header">
+                      <label className="form-label" style={{ marginBottom: 0 }}>👤 العميل</label>
+                      <div className="segmented-toggle">
                         <button
                           type="button"
-                          onClick={() => {
+                          className={`segmented-toggle-btn ${!isNewClient ? 'active' : ''}`}
+                          onClick={() => setIsNewClient(false)}
+                        >
+                          عميل مسجل
+                        </button>
+                        <button
+                          type="button"
+                          className={`segmented-toggle-btn ${isNewClient ? 'active' : ''}`}
+                          onClick={() => setIsNewClient(true)}
+                        >
+                          + عميل جديد
+                        </button>
+                      </div>
+                    </div>
+
+                    {isNewClient ? (
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="form-label" style={{ fontSize: '12.5px' }}>اسم العميل</label>
+                          <input type="text" className="form-input" placeholder="الاسم..." value={form.client_name} onChange={(e) => setForm({...form, client_name: e.target.value})} />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label" style={{ fontSize: '12.5px' }}>رقم الهاتف</label>
+                          <input type="tel" className="form-input" placeholder="01xxxxxxxxx" value={form.client_phone} onChange={(e) => setForm({...form, client_phone: e.target.value})} dir="ltr" style={{ textAlign: 'right' }} />
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="بحث بالاسم أو رقم التلفون..."
+                          value={form.client_id ? (clients.find(c => c.id == form.client_id)?.name || '') : clientSearch}
+                          onChange={(e) => {
+                            setClientSearch(e.target.value);
                             setForm(prev => ({...prev, client_id: ''}));
-                            setClientSearch('');
                             setShowClientDropdown(true);
                           }}
-                          style={{
-                            position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)',
-                            background: 'none', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer',
-                            fontSize: '16px', padding: '4px'
+                          onFocus={() => {
+                            if (!form.client_id) {
+                              setClientSearch('');
+                              setShowClientDropdown(true);
+                            }
                           }}
-                        >
-                          ✕
-                        </button>
-                      )}
-                      {showClientDropdown && !form.client_id && (
-                        <div style={{
-                          position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 1000,
-                          background: 'var(--color-bg-card)', border: '1px solid var(--color-border)',
-                          borderRadius: 'var(--radius-md)', maxHeight: '220px', overflowY: 'auto',
-                          boxShadow: 'var(--shadow-lg)', marginTop: '4px'
-                        }}>
-                          {clients.filter(c => {
-                            const q = clientSearch.toLowerCase();
-                            return c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q));
-                          }).length === 0 ? (
-                            <div style={{ padding: '12px', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '14px' }}>
-                              لا توجد نتائج
-                            </div>
-                          ) : (
-                            clients.filter(c => {
+                          onBlur={() => setTimeout(() => setShowClientDropdown(false), 200)}
+                        />
+                        {form.client_id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setForm(prev => ({...prev, client_id: ''}));
+                              setClientSearch('');
+                              setShowClientDropdown(true);
+                            }}
+                            style={{
+                              position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)',
+                              background: 'none', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer',
+                              fontSize: '16px', padding: '4px'
+                            }}
+                          >
+                            ✕
+                          </button>
+                        )}
+                        {showClientDropdown && !form.client_id && (
+                          <div style={{
+                            background: 'var(--color-bg-card)', border: '1px solid var(--color-border)',
+                            borderRadius: 'var(--radius-md)', maxHeight: '220px', overflowY: 'auto',
+                            boxShadow: 'var(--shadow-md)', marginTop: '6px'
+                          }}>
+                            {clients.filter(c => {
                               const q = clientSearch.toLowerCase();
                               return c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q));
-                            }).map(c => (
-                              <div
-                                key={c.id}
-                                onMouseDown={() => {
-                                  setForm(prev => ({...prev, client_id: c.id}));
-                                  setClientSearch('');
-                                  setShowClientDropdown(false);
-                                }}
-                                style={{
-                                  padding: '10px 14px', cursor: 'pointer', borderBottom: '1px solid var(--color-border)',
-                                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                  transition: 'background var(--transition-fast)'
-                                }}
-                                onMouseEnter={(e) => e.target.style.background = 'var(--color-bg-card-hover)'}
-                                onMouseLeave={(e) => e.target.style.background = 'transparent'}
-                              >
-                                <span style={{ fontWeight: 600 }}>{c.name}</span>
-                                {c.phone && <span style={{ color: 'var(--color-text-muted)', fontSize: '13px', direction: 'ltr' }}>{c.phone}</span>}
+                            }).length === 0 ? (
+                              <div style={{ padding: '12px', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '14px' }}>
+                                لا توجد نتائج
                               </div>
-                            ))
+                            ) : (
+                              clients.filter(c => {
+                                const q = clientSearch.toLowerCase();
+                                return c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q));
+                              }).map(c => (
+                                <div
+                                  key={c.id}
+                                  onMouseDown={() => {
+                                    setForm(prev => ({...prev, client_id: c.id}));
+                                    setClientSearch('');
+                                    setShowClientDropdown(false);
+                                  }}
+                                  style={{
+                                    padding: '10px 14px', cursor: 'pointer', borderBottom: '1px solid var(--color-border)',
+                                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                    transition: 'background var(--transition-fast)'
+                                  }}
+                                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--color-bg-card-hover)'}
+                                  onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                                >
+                                  <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                  {c.phone && <span style={{ color: 'var(--color-text-muted)', fontSize: '13px', direction: 'ltr' }}>{c.phone}</span>}
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(isNewClient || form.client_id) && (
+                      <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+                        <label className="form-label" style={{ marginBottom: 0, fontSize: '13px' }}>💳 طريقة الدفع والحساب</label>
+                        <div className="payment-mode-pills">
+                          <button
+                            type="button"
+                            className={`payment-mode-pill ${packageMode === 'normal' ? 'active' : ''}`}
+                            onClick={() => setPackageMode('normal')}
+                          >
+                            💵 جلسة عادية
+                          </button>
+                          {!isNewClient && form.client_id && clientPackages.filter(p => p.client_id == form.client_id).length > 0 && (
+                            <button
+                              type="button"
+                              className={`payment-mode-pill ${packageMode === 'existing' ? 'active' : ''}`}
+                              onClick={() => setPackageMode('existing')}
+                            >
+                              📦 خصم من باقة سابقة
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={`payment-mode-pill ${packageMode === 'new_package' ? 'active-success' : ''}`}
+                            onClick={() => setPackageMode('new_package')}
+                          >
+                            + شراء باقة جديدة
+                          </button>
+                        </div>
+
+                        {packageMode === 'existing' && (
+                          <div className="form-group">
+                            <label className="form-label" style={{ fontSize: '12.5px' }}>الباقة النشطة</label>
+                            <select className="form-select" value={form.client_package_id} onChange={(e) => setForm({...form, client_package_id: e.target.value})}>
+                              {clientPackages.filter(p => p.client_id == form.client_id).map(cp => (
+                                <option key={cp.id} value={cp.id}>
+                                  {cp.package?.name} (متبقي: {Number(cp.total_hours) - Number(cp.used_hours)} ساعة من {Number(cp.total_hours)})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {packageMode === 'new_package' && (
+                          <div className="form-row">
+                            <div className="form-group">
+                              <label className="form-label" style={{ fontSize: '12.5px' }}>اختر الباقة</label>
+                              <select className="form-select" value={form.new_package_id} onChange={(e) => setForm({...form, new_package_id: e.target.value})}>
+                                <option value="">-- اختر الباقة --</option>
+                                {packages.map(p => (
+                                  <option key={p.id} value={p.id}>{p.name} ({p.total_hours} س) - {p.price} ج.م</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="form-group">
+                              <label className="form-label" style={{ fontSize: '12.5px' }}>المدفوع من الباقة (ج.م)</label>
+                              <input type="number" step="0.01" className="form-input" value={form.new_package_amount_paid} onChange={(e) => setForm({...form, new_package_amount_paid: e.target.value})} dir="ltr" placeholder="0" />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {modalStep === 2 && (
+                  <div className="session-section-card">
+                    {packageMode === 'normal' ? (
+                      <div className="form-row">
+                        <div className="form-group">
+                          <label className="form-label">🏷️ الفئة</label>
+                          <select className="form-select" value={form.category_id} onChange={(e) => setForm({...form, category_id: e.target.value})}>
+                            <option value="">اختر الفئة</option>
+                            {categories.map(c => <option key={c.id} value={c.id}>{c.name} — {c.price_per_hour} ج.م</option>)}
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">📅 التاريخ</label>
+                          <input
+                            type="date"
+                            className="form-input"
+                            value={form.session_date}
+                            onChange={(e) => setForm({ ...form, session_date: e.target.value })}
+                            dir="ltr"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="form-group">
+                        <label className="form-label">📅 التاريخ</label>
+                        <input
+                          type="date"
+                          className="form-input"
+                          value={form.session_date}
+                          onChange={(e) => setForm({ ...form, session_date: e.target.value })}
+                          dir="ltr"
+                        />
+                      </div>
+                    )}
+
+                    {form.session_date && form.session_date < getTodayStr() && (
+                      <div className="past-date-banner">
+                        <span>📅</span>
+                        <span>تسجيل بتاريخ قديم — يمكنك في الخطوة الأخيرة اختيار ما إذا كانت تحتاج مهام أم منتهية بالفعل.</span>
+                      </div>
+                    )}
+
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">⏰ وقت البداية</label>
+                        <input type="time" className="form-input" value={form.start_time} onChange={(e) => setForm({...form, start_time: e.target.value})} dir="ltr" />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">⏱️ وقت النهاية</label>
+                        <input type="time" className="form-input" value={form.end_time} onChange={(e) => setForm({...form, end_time: e.target.value})} dir="ltr" />
+                      </div>
+                    </div>
+
+                    {isReelsCategory && (
+                      <div style={{ background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', borderRadius: 'var(--radius-md)', padding: 'var(--space-sm) var(--space-md)' }}>
+                        <div className="session-section-header">
+                          <label className="form-label" style={{ color: '#A78BFA', fontWeight: 700, marginBottom: 0 }}>🎬 عدد الريلز</label>
+                          {selectedCategory && (
+                            <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                              {reelsCount} × {selectedCategory.price_per_hour} = <strong style={{ color: '#A78BFA' }}>{(reelsCount * selectedCategory.price_per_hour).toFixed(2)} ج.م</strong>
+                            </span>
                           )}
                         </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {(isNewClient || form.client_id) && (
-                  <div className="form-group" style={{ background: 'var(--color-primary-soft)', padding: 'var(--space-md)', borderRadius: 'var(--radius-md)' }}>
-                    <label className="form-label" style={{ color: 'var(--color-primary)' }}>طريقة الدفع والحساب</label>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: 'var(--space-sm)' }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
-                        <input type="radio" checked={packageMode === 'normal'} onChange={() => setPackageMode('normal')} />
-                        جلسة عادية (الدفع لكل جلسة)
-                      </label>
-                      
-                      {!isNewClient && form.client_id && clientPackages.filter(p => p.client_id == form.client_id).length > 0 && (
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
-                          <input type="radio" checked={packageMode === 'existing'} onChange={() => setPackageMode('existing')} />
-                          خصم من باقة سابقة للعميل
-                        </label>
-                      )}
-
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', color: 'var(--color-success)' }}>
-                        <input type="radio" checked={packageMode === 'new_package'} onChange={() => setPackageMode('new_package')} />
-                        شراء باقة جديدة وتفعيلها لهذه الجلسة +
-                      </label>
-                    </div>
-
-                    {packageMode === 'existing' && (
-                      <div style={{ background: 'var(--color-background-soft)', padding: 'var(--space-sm)', borderRadius: 'var(--radius-sm)' }}>
-                        <div className="form-group" style={{ marginBottom: 0 }}>
-                          <label className="form-label" style={{ fontSize: '13px' }}>اختر الباقة النشطة</label>
-                          <select className="form-select" value={form.client_package_id} onChange={(e) => setForm({...form, client_package_id: e.target.value})} required>
-                            {clientPackages.filter(p => p.client_id == form.client_id).map(cp => (
-                              <option key={cp.id} value={cp.id}>
-                                {cp.package?.name} (متبقي: {Number(cp.total_hours) - Number(cp.used_hours)} ساعة من {Number(cp.total_hours)})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          className="form-input"
+                          style={{ marginTop: '6px' }}
+                          value={reelsCount}
+                          onChange={(e) => setReelsCount(Math.max(1, Number(e.target.value)))}
+                          dir="ltr"
+                        />
                       </div>
                     )}
 
-                    {packageMode === 'new_package' && (
-                      <div style={{ background: 'var(--color-success-soft)', padding: 'var(--space-sm)', borderRadius: 'var(--radius-sm)' }}>
-                        <div className="form-group" style={{ marginBottom: '8px' }}>
-                          <label className="form-label" style={{ fontSize: '13px' }}>اختر الباقة لشرائها</label>
-                          <select className="form-select" value={form.new_package_id} onChange={(e) => setForm({...form, new_package_id: e.target.value})} required>
-                            <option value="">-- يرجى اختيار الباقة --</option>
-                            {packages.map(p => (
-                              <option key={p.id} value={p.id}>{p.name} ({p.total_hours} ساعة) - {p.price} ج.م</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="form-group" style={{ marginBottom: 0 }}>
-                          <label className="form-label" style={{ fontSize: '13px' }}>المبلغ المدفوع الان (من ثمن الباقة الكلي)</label>
-                          <input type="number" step="0.01" className="form-input" value={form.new_package_amount_paid} onChange={(e) => setForm({...form, new_package_amount_paid: e.target.value})} dir="ltr" placeholder="0" />
-                        </div>
+                    {packageWarning && (
+                      <div style={{ padding: '10px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 'var(--radius-md)', border: '1px solid rgba(239, 68, 68, 0.3)', display: 'flex', gap: '8px', color: 'var(--color-error)', fontSize: '13px', fontWeight: 600 }}>
+                        <span>⚠️</span>
+                        <span style={{ lineHeight: '1.5' }}>{packageWarning}</span>
                       </div>
                     )}
                   </div>
                 )}
 
-                {packageMode === 'normal' && (
-                  <div className="form-group">
-                    <label className="form-label">الفئة</label>
-                    <select className="form-select" value={form.category_id} onChange={(e) => setForm({...form, category_id: e.target.value})} required>
-                      <option value="">اختر الفئة</option>
-                      {categories.map(c => <option key={c.id} value={c.id}>{c.name} — {c.price_per_hour} ج.م/ساعة</option>)}
-                    </select>
+                {modalStep === 3 && (
+                  <div className="session-section-card" style={{ gap: 'var(--space-md)' }}>
+                    <div className="wizard-summary-grid-3">
+                      <div className="wizard-summary-item">
+                        <div className="wizard-summary-label">👤 العميل</div>
+                        <div className="wizard-summary-val">{selectedClientName}</div>
+                      </div>
+                      <div className="wizard-summary-item">
+                        <div className="wizard-summary-label">🏷️ الفئة / الباقة</div>
+                        <div className="wizard-summary-val">{selectedPkgName}</div>
+                      </div>
+                      <div className="wizard-summary-item">
+                        <div className="wizard-summary-label">💵 السعر الأساسي</div>
+                        <div className="wizard-summary-val">{estimatedTotal.toFixed(2)} ج.م</div>
+                      </div>
+                    </div>
+
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">🎁 خصم (ج.م)</label>
+                        <input type="number" step="0.01" min="0" className="form-input" value={form.discount} onChange={(e) => setForm({...form, discount: e.target.value})} onWheel={(e) => e.target.blur()} dir="ltr" placeholder="0" />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">💰 المبلغ المدفوع الآن</label>
+                        <input type="number" step="0.01" min="0" className="form-input" value={form.amount_paid} onChange={(e) => setForm({...form, amount_paid: e.target.value})} onWheel={(e) => e.target.blur()} dir="ltr" placeholder="0" />
+                      </div>
+                    </div>
+
+                    <div className="wizard-summary-grid-3">
+                      <div className="wizard-summary-item" style={{ borderColor: 'rgba(204, 0, 0, 0.25)', background: 'var(--color-primary-soft)' }}>
+                        <div className="wizard-summary-label">الصافي المطلوب</div>
+                        <div className="wizard-summary-val" style={{ color: 'var(--color-primary)' }}>{netTotal.toFixed(2)} ج.م</div>
+                      </div>
+                      <div className="wizard-summary-item" style={{ borderColor: 'rgba(16, 185, 129, 0.25)', background: 'rgba(16, 185, 129, 0.08)' }}>
+                        <div className="wizard-summary-label">المدفوع</div>
+                        <div className="wizard-summary-val" style={{ color: 'var(--color-success)' }}>{Number(form.amount_paid || 0).toFixed(2)} ج.م</div>
+                      </div>
+                      <div
+                        className="wizard-summary-item"
+                        style={{
+                          borderColor: remainingDebt > 0 ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.25)',
+                          background: remainingDebt > 0 ? 'rgba(239, 68, 68, 0.08)' : 'rgba(16, 185, 129, 0.08)',
+                        }}
+                      >
+                        <div className="wizard-summary-label">المتبقي على العميل</div>
+                        <div className="wizard-summary-val" style={{ color: remainingDebt > 0 ? 'var(--color-error)' : 'var(--color-success)' }}>
+                          {remainingDebt.toFixed(2)} ج.م
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label">📝 ملاحظات (اختياري)</label>
+                      <textarea className="form-input" rows={2} value={form.notes} onChange={(e) => setForm({...form, notes: e.target.value})} placeholder="أي تفاصيل إضافية..." style={{ resize: 'vertical' }} />
+                    </div>
                   </div>
                 )}
-                <div className="form-group">
-                  <label className="form-label">التاريخ (اليوم فقط)</label>
-                  <input type="date" className="form-input" value={form.session_date} min={getTodayStr()} max={getTodayStr()} readOnly style={{ backgroundColor: 'var(--color-bg-card-hover)', cursor: 'not-allowed', opacity: 0.8 }} dir="ltr" required />
-                </div>
-                {/* Time fields — always shown, for Reels they are for record only */}
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">وقت البداية</label>
-                    <input type="time" className="form-input" value={form.start_time} onChange={(e) => setForm({...form, start_time: e.target.value})} dir="ltr" required />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">وقت النهاية</label>
-                    <input type="time" className="form-input" value={form.end_time} onChange={(e) => setForm({...form, end_time: e.target.value})} dir="ltr" required />
-                  </div>
-                </div>
 
-                {/* Count field — shown only for Reels category */}
-                {isReelsCategory && (
-                  <div className="form-group" style={{ background: 'rgba(139, 92, 246, 0.06)', border: '1px solid rgba(139, 92, 246, 0.2)', borderRadius: 'var(--radius-md)', padding: 'var(--space-md)' }}>
-                    <label className="form-label" style={{ color: '#8B5CF6', fontWeight: 700 }}>🎬 عدد الريلز</label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      className="form-input"
-                      value={reelsCount}
-                      onChange={(e) => setReelsCount(Math.max(1, Number(e.target.value)))}
-                      dir="ltr"
-                      required
-                    />
-                    {selectedCategory && (
-                      <div style={{ marginTop: '8px', fontSize: '12px', color: 'var(--color-text-muted)' }}>
-                        {reelsCount} ريل × {selectedCategory.price_per_hour} ج.م = <strong style={{ color: '#8B5CF6' }}>{(reelsCount * selectedCategory.price_per_hour).toFixed(2)} ج.م</strong>
+                {modalStep === 4 && (
+                  <div className="session-section-card">
+                    <div className="wizard-summary-grid">
+                      <div className="wizard-summary-item">
+                        <div className="wizard-summary-label">العميل والتاريخ</div>
+                        <div className="wizard-summary-val">{selectedClientName} — {form.session_date}</div>
                       </div>
+                      <div className="wizard-summary-item">
+                        <div className="wizard-summary-label">الصافي / المدفوع</div>
+                        <div className="wizard-summary-val">
+                          {netTotal.toFixed(2)} ج.م (مدفوع: {Number(form.amount_paid || 0).toFixed(2)} ج.م)
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="form-label" style={{ marginBottom: 0 }}>🎞️ المهام وتكليف الموظفين</label>
+                    <div className="task-choice-grid">
+                      <button
+                        type="button"
+                        className={`task-choice-card ${form.create_montir_task ? 'active-task' : ''}`}
+                        onClick={() => setForm({ ...form, create_montir_task: true })}
+                      >
+                        <span className="task-choice-title">🎬 إنشاء مهام للجلسة</span>
+                        <span className="task-choice-desc">تحديد الموظفين أو إتاحتها للجميع</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`task-choice-card ${!form.create_montir_task ? 'active-archive' : ''}`}
+                        onClick={() => setForm({ ...form, create_montir_task: false })}
+                      >
+                        <span className="task-choice-title">✅ تم تنفيذها (بدون مهام)</span>
+                        <span className="task-choice-desc">جلسة أرشيفية / منتهية المونتاج</span>
+                      </button>
+                    </div>
+
+                    {form.create_montir_task && (
+                      <TaskAssignmentsSelector
+                        users={assignableUsers}
+                        value={form.task_assignments}
+                        onChange={(val) => setForm({ ...form, task_assignments: val })}
+                        context="session"
+                      />
                     )}
                   </div>
                 )}
-
-                {packageWarning && (
-                  <div style={{ marginBottom: 'var(--space-md)', padding: '12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 'var(--radius-md)', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
-                    <div style={{ display: 'flex', gap: '8px', color: '#ef4444', fontSize: '13.5px', fontWeight: 'bold' }}>
-                      <span>⚠️</span>
-                      <span style={{ lineHeight: '1.5' }}>{packageWarning}</span>
-                    </div>
-                  </div>
-                )}
-
-                <div style={{ marginBottom: 'var(--space-md)', padding: 'var(--space-sm)', background: 'var(--color-background-soft)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)' }}>
-                  {estimatedTotal > 0 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', padding: '8px 10px', background: 'var(--color-primary-soft)', borderRadius: 'var(--radius-sm)' }}>
-                      <span style={{ fontWeight: 600 }}>💵 إجمالي تكلفة الجلسة:</span>
-                      <strong style={{ color: 'var(--color-primary)', fontSize: '1.1rem' }}>{estimatedTotal.toFixed(2)} ج.م</strong>
-                    </div>
-                  )}
-                  <div className="form-group" style={{ marginBottom: '8px' }}>
-                    <label className="form-label">🎁 خصم على الجلسة (اختياري)</label>
-                    <input type="number" step="0.01" min="0" className="form-input" value={form.discount} onChange={(e) => setForm({...form, discount: e.target.value})} onWheel={(e) => e.target.blur()} dir="ltr" placeholder="0" />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">💰 المبلغ المدفوع الآن</label>
-                    <input type="number" step="0.01" min="0" className="form-input" value={form.amount_paid} onChange={(e) => setForm({...form, amount_paid: e.target.value})} onWheel={(e) => e.target.blur()} dir="ltr" placeholder="اتركه فارغاً إذا لم يدفع شيء" />
-                  </div>
-                  {(estimatedTotal > 0 || form.amount_paid !== '' || form.discount !== '') && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: (estimatedTotal - Number(form.discount || 0) - Number(form.amount_paid || 0)) > 0 ? 'rgba(239,68,68,0.08)' : 'rgba(16,185,129,0.08)', color: (estimatedTotal - Number(form.discount || 0) - Number(form.amount_paid || 0)) > 0 ? 'var(--color-danger)' : 'var(--color-success)' }}>
-                      <span style={{ fontWeight: 600 }}>📊 المتبقي على العميل:</span>
-                      <strong style={{ fontSize: '1.05rem' }}>{Math.max(0, estimatedTotal - Number(form.discount || 0) - Number(form.amount_paid || 0)).toFixed(2)} ج.م</strong>
-                    </div>
-                  )}
-                </div>
-                <div className="form-group">
-                  <label className="form-label">ملاحظات</label>
-                  <textarea className="form-input" rows={2} value={form.notes} onChange={(e) => setForm({...form, notes: e.target.value})} style={{ resize: 'vertical' }} />
-                </div>
               </div>
-              <div className="modal-footer">
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'جاري...' : 'إنشاء الجلسة'}</button>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>إلغاء</button>
+
+              <div className="modal-footer wizard-footer-between">
+                <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
+                  {modalStep < 4 ? (
+                    <button key="wizard-next" type="button" className="btn btn-primary" onClick={goNextStep}>التالي ←</button>
+                  ) : (
+                    <button key="wizard-submit" type="button" className="btn btn-primary" disabled={saving} onClick={handleSave}>{saving ? 'جاري الحفظ...' : '✅ إنشاء الجلسة'}</button>
+                  )}
+                  {modalStep > 1 && (
+                    <button key="wizard-prev" type="button" className="btn btn-secondary" onClick={() => setModalStep((s) => Math.max(1, s - 1))}>→ السابق</button>
+                  )}
+                </div>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowModal(false)}>إلغاء</button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {confirmDialog && (
         <ConfirmDialog
@@ -912,62 +1157,110 @@ export default function SessionsPage() {
           </div>
         </div>
       )}
-      {editingSession && (
+      {editingSession && (() => {
+        const editTotal = Number(editingSession.total_price || 0);
+        const editDiscount = Number(editingSession.discount || 0);
+        const editNet = Math.max(0, editTotal - editDiscount);
+        const editPaid = Number(editingSession.amount_paid || 0);
+        const editRemaining = Math.max(0, editNet - editPaid);
+        return (
         <div className="modal-overlay" onClick={() => setEditingSession(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '400px' }}>
+          <div className="modal session-modal" style={{ maxWidth: '460px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h3 className="modal-title">✏️ تعديل بيانات الجلسة</h3>
-              <button className="modal-close" onClick={() => setEditingSession(null)}>✕</button>
+              <button type="button" className="modal-close" onClick={() => setEditingSession(null)}>✕</button>
             </div>
-            <form onSubmit={handleEditSubmit}>
+            <form className="session-modal-form" onSubmit={handleEditSubmit}>
               <div className="modal-body">
-                <div style={{ marginBottom: 'var(--space-md)', padding: '10px', background: 'var(--color-background-soft)', borderRadius: 'var(--radius-md)', fontSize: '14px' }}>
-                  العميل: <strong>{editingSession.client?.name}</strong><br/>
-                  الفئة: <strong>{editingSession.category?.name || (editingSession.client_package ? `باقة: ${editingSession.client_package.package?.name}` : '—')}</strong>
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">إجمالي المبلغ (ج.م)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    className="form-input"
-                    value={editingSession.total_price}
-                    onChange={(e) => setEditingSession({ ...editingSession, total_price: e.target.value })}
-                    required
-                    disabled={!!editingSession.client_package}
-                  />
-                  {editingSession.client_package && <p style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>بما أن الجلسة من باقة، فالسعر الإجمالي للجلسة لا يعدل يدوياً.</p>}
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">المبلغ المدفوع (ج.م)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    className="form-input"
-                    value={editingSession.amount_paid}
-                    onChange={(e) => setEditingSession({ ...editingSession, amount_paid: e.target.value })}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">ملاحظات</label>
-                  <textarea
-                    className="form-input"
-                    rows={2}
-                    value={editingSession.notes || ''}
-                    onChange={(e) => setEditingSession({ ...editingSession, notes: e.target.value })}
-                    style={{ resize: 'vertical' }}
-                  />
-                </div>
-
-                {!editingSession.client_package && (
-                  <div style={{ padding: '10px', background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.1)', borderRadius: 'var(--radius-md)', color: '#EF4444', fontWeight: 700, textAlign: 'center' }}>
-                    الدين المتبقي: {(Number(editingSession.total_price) - Number(editingSession.amount_paid)).toLocaleString('ar-EG')} ج.م
+                <div className="session-section-card">
+                  <div className="wizard-summary-grid">
+                    <div className="wizard-summary-item">
+                      <div className="wizard-summary-label">👤 العميل</div>
+                      <div className="wizard-summary-val">{editingSession.client?.name}</div>
+                    </div>
+                    <div className="wizard-summary-item">
+                      <div className="wizard-summary-label">🏷️ الفئة / الباقة</div>
+                      <div className="wizard-summary-val">{editingSession.category?.name || (editingSession.client_package ? `باقة: ${editingSession.client_package.package?.name}` : '—')}</div>
+                    </div>
                   </div>
-                )}
+
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label className="form-label">💵 إجمالي السعر (ج.م)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="form-input"
+                        value={editingSession.total_price}
+                        onChange={(e) => setEditingSession({ ...editingSession, total_price: e.target.value })}
+                        required
+                        disabled={!!editingSession.client_package}
+                        dir="ltr"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">🎁 الخصم (ج.م)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="form-input"
+                        value={editingSession.discount ?? 0}
+                        onChange={(e) => setEditingSession({ ...editingSession, discount: e.target.value })}
+                        disabled={!!editingSession.client_package}
+                        dir="ltr"
+                      />
+                    </div>
+                  </div>
+                  {editingSession.client_package && <p style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', margin: 0 }}>بما أن الجلسة من باقة، فالسعر والخصم لا يعدلان يدوياً.</p>}
+
+                  <div className="form-group">
+                    <label className="form-label">💰 المبلغ المدفوع (ج.م)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="form-input"
+                      value={editingSession.amount_paid}
+                      onChange={(e) => setEditingSession({ ...editingSession, amount_paid: e.target.value })}
+                      required
+                      dir="ltr"
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">📝 ملاحظات</label>
+                    <textarea
+                      className="form-input"
+                      rows={2}
+                      value={editingSession.notes || ''}
+                      onChange={(e) => setEditingSession({ ...editingSession, notes: e.target.value })}
+                      style={{ resize: 'vertical' }}
+                    />
+                  </div>
+
+                  {!editingSession.client_package && (
+                    <div className="wizard-summary-grid">
+                      <div className="wizard-summary-item" style={{ background: 'var(--color-primary-soft)', borderColor: 'rgba(204, 0, 0, 0.2)' }}>
+                        <div className="wizard-summary-label">الصافي بعد الخصم</div>
+                        <div className="wizard-summary-val" style={{ color: 'var(--color-primary)' }}>{editNet.toLocaleString('ar-EG')} ج.م</div>
+                      </div>
+                      <div
+                        className="wizard-summary-item"
+                        style={{
+                          background: editRemaining > 0 ? 'rgba(239, 68, 68, 0.08)' : 'rgba(16, 185, 129, 0.08)',
+                          borderColor: editRemaining > 0 ? 'rgba(239, 68, 68, 0.28)' : 'rgba(16, 185, 129, 0.28)',
+                        }}
+                      >
+                        <div className="wizard-summary-label">الدين المتبقي</div>
+                        <div className="wizard-summary-val" style={{ color: editRemaining > 0 ? 'var(--color-error)' : 'var(--color-success)' }}>
+                          {editRemaining.toLocaleString('ar-EG')} ج.م
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="modal-footer">
                 <button type="submit" className="btn btn-primary" disabled={savingEdit}>
@@ -978,7 +1271,8 @@ export default function SessionsPage() {
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

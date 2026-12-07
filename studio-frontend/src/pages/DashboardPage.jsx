@@ -12,15 +12,19 @@ import { useAuth } from '../contexts/AuthContext';
 import StatsChart from '../components/StatsChart';
 import FinancialChart from '../components/FinancialChart';
 import EmployeeChart from '../components/EmployeeChart';
+import MontirTasksDeadlineCard from '../components/MontirTasksDeadlineCard';
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
 export default function DashboardPage() {
+  const { user } = useAuth();
   const [data, setData] = useState(null);
   const [leaderboard, setLeaderboard] = useState([]);
   const [salaryData, setSalaryData] = useState(null);
+  const [montirTasks, setMontirTasks] = useState([]);
+  const [montirTasksTotal, setMontirTasksTotal] = useState(0);
+  const [montirTasksLoading, setMontirTasksLoading] = useState(user?.role === 'montir');
   const [loading, setLoading] = useState(true);
-  const { user } = useAuth();
 
   useEffect(() => {
     api.get('/dashboard')
@@ -35,8 +39,27 @@ export default function DashboardPage() {
       api.get('/my-salary')
         .then(res => setSalaryData(res.data))
         .catch(() => {});
+      Promise.all([
+        api.get('/tasks', { params: { status: 'in_progress' } }),
+        api.get('/tasks', { params: { status: 'pending' } }),
+      ])
+        .then(([inProgRes, pendRes]) => {
+          const inProgList = inProgRes.data?.data || [];
+          const pendList = pendRes.data?.data || [];
+          const merged = [...inProgList, ...pendList];
+          const seen = new Set();
+          const unique = merged.filter((t) => {
+            if (seen.has(t.id)) return false;
+            seen.add(t.id);
+            return true;
+          });
+          setMontirTasks(unique);
+          setMontirTasksTotal((inProgRes.data?.total ?? inProgList.length) + (pendRes.data?.total ?? pendList.length));
+        })
+        .catch(() => {})
+        .finally(() => setMontirTasksLoading(false));
     }
-  }, []);
+  }, [user?.role]);
 
   if (loading) return <SkeletonLoader />;
 
@@ -202,6 +225,14 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* Animated Active Tasks & Deadlines Hero Box */}
+        <MontirTasksDeadlineCard
+          tasks={montirTasks}
+          totalCount={montirTasksTotal}
+          loading={montirTasksLoading}
+          userId={user.id}
+        />
+
         {/* Two column layout: Doughnut + Stats */}
         <div className="montir-doughnut-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 'var(--space-lg)', marginBottom: 'var(--space-xl)' }}>
           {/* Task Distribution Doughnut */}
@@ -361,25 +392,6 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* My Tasks */}
-        {data?.my_tasks && data.my_tasks.length > 0 && (
-          <div className="card" style={{ marginBottom: 'var(--space-xl)' }}>
-            <div className="card-header">
-              <h3 className="card-title">📋 مهامي</h3>
-            </div>
-            {data.my_tasks.map(task => (
-              <div key={task.id} className="leaderboard-item" style={{ borderBottom: '1px solid var(--color-border)' }}>
-                <span className={`badge badge-${task.priority}`}>{priorityLabel(task.priority)}</span>
-                <div className="leaderboard-info">
-                  <div className="leaderboard-name">{task.title}</div>
-                  <div className="leaderboard-score">{task.description}</div>
-                </div>
-                <span className={`badge badge-${task.status}`}>{statusLabel(task.status)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
         {/* Leaderboard */}
         {leaderboard.length > 0 && (
           <div className="card">
@@ -471,9 +483,4 @@ export default function DashboardPage() {
 function statusLabel(status) {
   const labels = { pending: 'معلق', confirmed: 'مؤكد', in_progress: 'جاري', completed: 'مكتمل', cancelled: 'ملغي' };
   return labels[status] || status;
-}
-
-function priorityLabel(priority) {
-  const labels = { low: 'منخفض', medium: 'متوسط', high: 'عالي', urgent: 'عاجل' };
-  return labels[priority] || priority;
 }

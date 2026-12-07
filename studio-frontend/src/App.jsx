@@ -13,6 +13,7 @@ import BookingsCalendarPage from './pages/BookingsCalendarPage';
 import SessionsPage from './pages/SessionsPage';
 import ClientDebtsPage from './pages/ClientDebtsPage';
 import TasksPage from './pages/TasksPage';
+import TaskTrackingPage from './pages/TaskTrackingPage';
 import LeaderboardPage from './pages/LeaderboardPage';
 import ReportsPage from './pages/ReportsPage';
 import UsersPage from './pages/UsersPage';
@@ -34,6 +35,7 @@ const adminNav = [
   { path: '/admin/categories', label: 'الفئات', icon: '🏷️' },
   { path: '/admin/packages', label: 'الباقات', icon: '📦' },
   { path: '/admin/tasks', label: 'المهام', icon: '📋' },
+  { path: '/admin/task-tracking', label: 'تتبع المهام', icon: '🛰️' },
   { path: '/admin/notes', label: 'الملاحظات', icon: '📝' },
   { path: '/admin/users', label: 'المستخدمين', icon: '👤' },
   { path: '/admin/leaderboard', label: 'المتصدرين', icon: '🏆' },
@@ -50,6 +52,8 @@ const receptionistNav = [
   { path: '/receptionist/bookings', label: 'الحجوزات', icon: '📅' },
   { path: '/receptionist/bookings-calendar', label: 'تقويم الحجوزات', icon: '🗓️' },
   { path: '/receptionist/sessions', label: 'الجلسات', icon: '🎬' },
+  { path: '/receptionist/tasks', label: 'المهام', icon: '📋' },
+  { path: '/receptionist/task-tracking', label: 'تتبع المهام', icon: '🛰️' },
   { path: '/receptionist/notes', label: 'الملاحظات', icon: '📝' },
 ];
 
@@ -58,6 +62,7 @@ const montirNav = [
   { path: '/montir/tasks', label: 'المهام الجديدة', icon: '📋' },
   { path: '/montir/tasks/in-progress', label: 'مهام قيد التنفيذ', icon: '⏳' },
   { path: '/montir/tasks/completed', label: 'المهام المكتملة', icon: '✅' },
+  { path: '/montir/task-tracking', label: 'تتبع المهام', icon: '🛰️' },
   { path: '/montir/bookings', label: 'الحجوزات', icon: '📅' },
   { path: '/montir/bookings-calendar', label: 'تقويم الحجوزات', icon: '🗓️' },
   { path: '/montir/notes', label: 'الملاحظات', icon: '📝' },
@@ -108,6 +113,7 @@ export default function App() {
               <Route path="/admin/categories" element={<AdminLayout title="الفئات"><CategoriesPage /></AdminLayout>} />
               <Route path="/admin/packages" element={<AdminLayout title="الباقات"><PackagesPage /></AdminLayout>} />
               <Route path="/admin/tasks" element={<AdminLayout title="المهام"><TasksPage /></AdminLayout>} />
+              <Route path="/admin/task-tracking" element={<AdminLayout title="تتبع المهام"><TaskTrackingPage /></AdminLayout>} />
               <Route path="/admin/users" element={<AdminLayout title="المستخدمين"><UsersPage /></AdminLayout>} />
               <Route path="/admin/leaderboard" element={<AdminLayout title="المتصدرين"><LeaderboardPage /></AdminLayout>} />
               <Route path="/admin/reports" element={<AdminLayout title="التقارير"><ReportsPage /></AdminLayout>} />
@@ -126,6 +132,8 @@ export default function App() {
               <Route path="/receptionist/bookings" element={<ReceptionistLayout title="الحجوزات"><BookingsPage /></ReceptionistLayout>} />
               <Route path="/receptionist/bookings-calendar" element={<ReceptionistLayout title="تقويم الحجوزات"><BookingsCalendarPage /></ReceptionistLayout>} />
               <Route path="/receptionist/sessions" element={<ReceptionistLayout title="الجلسات"><SessionsPage /></ReceptionistLayout>} />
+              <Route path="/receptionist/tasks" element={<ReceptionistLayout title="المهام"><TasksPage /></ReceptionistLayout>} />
+              <Route path="/receptionist/task-tracking" element={<ReceptionistLayout title="تتبع المهام"><TaskTrackingPage /></ReceptionistLayout>} />
               <Route path="/receptionist/leaderboard" element={<ReceptionistLayout title="المتصدرين"><LeaderboardPage /></ReceptionistLayout>} />
               <Route path="/receptionist/notes" element={<ReceptionistLayout title="الملاحظات"><NotesPage /></ReceptionistLayout>} />
               <Route path="/receptionist/profile" element={<ReceptionistLayout title="الملف الشخصي"><ProfilePage /></ReceptionistLayout>} />
@@ -137,6 +145,7 @@ export default function App() {
               <Route path="/montir/tasks" element={<MontirLayout title="المهام الجديدة"><TasksPage filterStatus="pending" /></MontirLayout>} />
               <Route path="/montir/tasks/in-progress" element={<MontirLayout title="مهام قيد التنفيذ"><TasksPage filterStatus="in_progress" /></MontirLayout>} />
               <Route path="/montir/tasks/completed" element={<MontirLayout title="المهام المكتملة"><TasksPage filterStatus="completed" /></MontirLayout>} />
+              <Route path="/montir/task-tracking" element={<MontirLayout title="تتبع المهام"><TaskTrackingPage /></MontirLayout>} />
               <Route path="/montir/bookings" element={<MontirLayout title="عرض الحجوزات"><BookingsPage readOnly /></MontirLayout>} />
               <Route path="/montir/bookings-calendar" element={<MontirLayout title="تقويم الحجوزات"><BookingsCalendarPage readOnly /></MontirLayout>} />
               <Route path="/montir/notes" element={<MontirLayout title="الملاحظات"><NotesPage /></MontirLayout>} />

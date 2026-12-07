@@ -46,11 +46,12 @@ class DashboardController extends Controller
             // 7. Total Employees Count (excluding super_admin)
             $data['total_employees'] = User::whereIn('role', ['montir', 'receptionist'])->count();
 
-            // Calculate global points for all employees
+            // Calculate global points for all employees (editing / combined tasks only, to avoid triple-counting split stages)
             $completedTasks = Task::where('status', 'completed')
                 ->where('is_approved', true)
                 ->where('taskable_type', Session::class)
                 ->whereNotNull('assigned_to')
+                ->where(fn ($q) => $q->whereNull('task_role')->orWhereIn('task_role', ['editing', 'all']))
                 ->with('taskable.category')
                 ->get();
 
@@ -119,6 +120,7 @@ class DashboardController extends Controller
                     ->where('status', 'completed')
                     ->where('is_approved', true)
                     ->where('taskable_type', Session::class)
+                    ->where(fn ($q) => $q->whereNull('task_role')->orWhereIn('task_role', ['editing', 'all']))
                     ->with('taskable.category')
                     ->get();
 
@@ -204,6 +206,7 @@ class DashboardController extends Controller
                 ->where('status', 'completed')
                 ->where('is_approved', true)
                 ->where('taskable_type', Session::class)
+                ->where(fn ($q) => $q->whereNull('task_role')->orWhereIn('task_role', ['editing', 'all']))
                 ->with('taskable.category')
                 ->get();
                 
@@ -231,6 +234,7 @@ class DashboardController extends Controller
                 ->where('status', 'completed')
                 ->where('is_approved', true)
                 ->where('taskable_type', Session::class)
+                ->where(fn ($q) => $q->whereNull('task_role')->orWhereIn('task_role', ['editing', 'all']))
                 ->with('taskable.category')
                 ->get();
 

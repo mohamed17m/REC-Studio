@@ -17,6 +17,7 @@ class Task extends Model
         'taskable_id',
         'status',
         'priority',
+        'task_role',
         'due_date',
         'started_at',
         'completed_at',
@@ -40,6 +41,25 @@ class Task extends Model
     public function assignedTo()
     {
         return $this->belongsTo(User::class, 'assigned_to');
+    }
+
+    public function assignees()
+    {
+        return $this->belongsToMany(User::class, 'task_user')
+            ->withPivot([
+                'status',
+                'due_date',
+                'started_at',
+                'completed_at',
+                'duration_minutes',
+                'project_link',
+            ])
+            ->withTimestamps();
+    }
+
+    public function transfers()
+    {
+        return $this->hasMany(TaskTransfer::class)->orderByDesc('created_at');
     }
 
     public function taskable()

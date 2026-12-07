@@ -31,6 +31,7 @@ class Booking extends Model
         'client_package_id',
         'package_deducted_hours',
         'reels_count',
+        'task_assignments',
     ];
 
     protected function casts(): array
@@ -46,6 +47,7 @@ class Booking extends Model
             'total_price' => 'decimal:2',
             'notes' => 'encrypted',
             'shooting_description' => 'encrypted',
+            'task_assignments' => 'array',
         ];
     }
 
@@ -77,5 +79,10 @@ class Booking extends Model
     public function task()
     {
         return $this->morphOne(Task::class, 'taskable');
+    }
+
+    public function tasks()
+    {
+        return $this->morphMany(Task::class, 'taskable');
     }
 }

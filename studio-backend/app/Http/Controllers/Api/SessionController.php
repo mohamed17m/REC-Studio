@@ -7,6 +7,7 @@ use App\Models\Session;
 use App\Models\Client;
 use App\Models\Category;
 use App\Services\BookingService;
+use App\Services\TaskManagementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -39,7 +40,7 @@ class SessionController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $request->validate([
+        $request->validate(array_merge([
             'client_id' => 'required|exists:clients,id',
             'category_id' => 'nullable|exists:categories,id',
             'session_date' => 'required|date',
@@ -52,7 +53,8 @@ class SessionController extends Controller
             'reels_count' => 'nullable|integer|min:1',
             'duration_hours' => 'nullable|numeric|min:0',
             'discount' => 'nullable|numeric|min:0',
-        ]);
+            'create_montir_task' => 'nullable|boolean',
+        ], TaskManagementService::taskAssignmentValidationRules()));
 
         // Detect Reels category
         $isReels = false;
@@ -117,7 +119,18 @@ class SessionController extends Controller
         $finalPrice = max(0, $price - $discount);
         $remainingAmount = max(0, $finalPrice - $amountPaid);
 
-        $session = Session::create([
+        $createMontirTask = $request->has('create_montir_task')
+            ? $request->boolean('create_montir_task')
+            : true;
+        $normalizedAssignments = TaskManagementService::normalizeAssignments($request->input('task_assignments'));
+
+        if ($createMontirTask && !TaskManagementService::hasAssignedUsers($normalizedAssignments)) {
+            return response()->json([
+                'message' => 'يجب إسناد المهمة لموظف واحد على الأقل عند إنشاء مهام للجلسة.',
+            ], 422);
+        }
+
+        $session = new Session([
             'client_id' => $request->client_id,
             'category_id' => $request->category_id,
             'conducted_by' => $request->user()->id,
@@ -136,6 +149,9 @@ class SessionController extends Controller
             'client_package_id' => $request->client_package_id,
             'package_deducted_hours' => $packageDeductedHours,
         ]);
+        $session->skipMontirTask = !$createMontirTask;
+        $session->taskAssignments = $normalizedAssignments;
+        $session->save();
 
         // Update client totals
         $client = Client::find($request->client_id);
@@ -154,7 +170,8 @@ class SessionController extends Controller
     public function stats(Request $request): JsonResponse
     {
         $totalSessions = Session::count();
-        $totalRevenue = Session::sum('total_price');
+        $netExpr = 'CASE WHEN studio_sessions.total_price > COALESCE(studio_sessions.discount, 0) THEN studio_sessions.total_price - COALESCE(studio_sessions.discount, 0) ELSE 0 END';
+        $totalRevenue = Session::sum(\DB::raw($netExpr));
         $totalPaid = Session::sum('amount_paid');
         $totalDebt = Session::where('remaining_amount', '>', 0)->sum('remaining_amount');
 
@@ -165,7 +182,7 @@ class SessionController extends Controller
         // By Category
         $byCategory = \DB::table('studio_sessions')
             ->join('categories', 'studio_sessions.category_id', '=', 'categories.id')
-            ->select('categories.name', \DB::raw('count(*) as count'), \DB::raw('sum(studio_sessions.total_price) as revenue'))
+            ->select('categories.name', \DB::raw('count(*) as count'), \DB::raw("sum({$netExpr}) as revenue"))
             ->groupBy('categories.id', 'categories.name')
             ->get();
 
@@ -194,34 +211,41 @@ class SessionController extends Controller
             'status' => 'sometimes|in:in_progress,completed,cancelled',
             'notes' => 'nullable|string',
             'total_price' => 'nullable|numeric|min:0',
+            'discount' => 'nullable|numeric|min:0',
             'amount_paid' => 'nullable|numeric|min:0',
         ]);
 
         $client = $session->client;
 
-        if ($client && ($request->has('total_price') || $request->has('amount_paid'))) {
+        if ($client && ($request->has('total_price') || $request->has('discount') || $request->has('amount_paid'))) {
+            $oldNet = max(0, (float) $session->total_price - (float) ($session->discount ?? 0));
+
             // Revert old values
-            $client->decrement('total_spent', $session->total_price);
+            $client->decrement('total_spent', $oldNet);
             if ($session->remaining_amount > 0) {
                 $client->decrement('balance', $session->remaining_amount);
             }
 
             // Update session values
             if ($request->has('total_price')) $session->total_price = $validated['total_price'];
+            if ($request->has('discount')) $session->discount = $validated['discount'] ?? 0;
             if ($request->has('amount_paid')) $session->amount_paid = $validated['amount_paid'];
-            
-            $session->remaining_amount = max(0, $session->total_price - $session->amount_paid);
+
+            $newNet = max(0, (float) $session->total_price - (float) ($session->discount ?? 0));
+            $session->remaining_amount = max(0, $newNet - (float) $session->amount_paid);
 
             // Re-apply new values
-            $client->increment('total_spent', $session->total_price);
+            $client->increment('total_spent', $newNet);
             if ($session->remaining_amount > 0) {
                 $client->increment('balance', $session->remaining_amount);
             }
-            
+
             $client->save();
         }
 
-        $session->update($request->only(['status', 'notes', 'total_price', 'amount_paid', 'remaining_amount']));
+        if ($request->has('status')) $session->status = $validated['status'];
+        if ($request->has('notes')) $session->notes = $validated['notes'];
+        $session->save();
 
         return response()->json([
             'message' => 'تم تحديث الجلسة بنجاح.',
@@ -234,7 +258,8 @@ class SessionController extends Controller
         // Revert client totals
         $client = Client::find($session->client_id);
         if ($client) {
-            $client->decrement('total_spent', $session->total_price);
+            $netPrice = max(0, (float) $session->total_price - (float) ($session->discount ?? 0));
+            $client->decrement('total_spent', $netPrice);
             $client->decrement('total_points', $session->points_earned);
             if ($session->remaining_amount > 0) {
                 $client->decrement('balance', $session->remaining_amount);

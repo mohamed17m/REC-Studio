@@ -28,8 +28,7 @@ export default function AppLayout({ navItems, title, children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
-  const [showUrgentPopup, setShowUrgentPopup] = useState(false);
-  const [urgentNotification, setUrgentNotification] = useState(null);
+  const [dismissedNotifIds, setDismissedNotifIds] = useState([]);
 
   const notifRef = useRef(null);
   const userMenuRef = useRef(null);
@@ -74,14 +73,15 @@ export default function AppLayout({ navItems, title, children }) {
     [notifications],
   );
 
-  useEffect(() => {
-    if (user?.role !== 'montir' || !safeNotifications.length) return;
-    const urgent = safeNotifications.find((n) => !n.is_read && n.type === 'urgent');
-    if (urgent) {
-      setUrgentNotification(urgent);
-      setShowUrgentPopup(true);
-    }
-  }, [safeNotifications, user?.role]);
+  const popupNotification = useMemo(
+    () => safeNotifications.find((n) => !n.is_read && !dismissedNotifIds.includes(n.id)) || null,
+    [safeNotifications, dismissedNotifIds],
+  );
+
+  const remainingUnreadCount = useMemo(
+    () => safeNotifications.filter((n) => !n.is_read && !dismissedNotifIds.includes(n.id)).length,
+    [safeNotifications, dismissedNotifIds],
+  );
 
   const handleLogout = async () => {
     await logout();
@@ -107,30 +107,43 @@ export default function AppLayout({ navItems, title, children }) {
     }
   };
 
-  const dismissUrgentPopup = async () => {
-    if (urgentNotification?.id) {
-      try {
-        await markNotificationRead(urgentNotification.id);
-      } catch {
-        // ignore
-      }
-    }
-    setShowUrgentPopup(false);
-    setUrgentNotification(null);
+  const getNotificationTarget = (notif) => {
+    const rolePrefix =
+      user?.role === 'super_admin'
+        ? '/admin'
+        : user?.role === 'receptionist'
+          ? '/receptionist'
+          : user?.role === 'montir'
+            ? '/montir'
+            : null;
+    if (!rolePrefix) return null;
+    const data = notif?.data || {};
+    if (data.task_id) return `${rolePrefix}/tasks`;
+    if (data.booking_id) return `${rolePrefix}/bookings`;
+    if (data.note_id) return `${rolePrefix}/notes`;
+    return null;
   };
 
-  const goToUrgentTask = async () => {
-    const taskId = urgentNotification?.data?.task_id;
-    setShowUrgentPopup(false);
-    if (urgentNotification?.id) {
+  const dismissNotificationPopup = async () => {
+    if (!popupNotification) return;
+    const id = popupNotification.id;
+    setDismissedNotifIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    if (id) {
       try {
-        await markNotificationRead(urgentNotification.id);
+        await markNotificationRead(id);
       } catch {
         // ignore
       }
     }
-    setUrgentNotification(null);
-    navigate(taskId ? '/montir/tasks' : '/montir/tasks');
+  };
+
+  const goToNotificationTarget = async () => {
+    if (!popupNotification) return;
+    const target = getNotificationTarget(popupNotification);
+    await dismissNotificationPopup();
+    if (target) {
+      navigate(target);
+    }
   };
 
   return (
@@ -379,26 +392,83 @@ export default function AppLayout({ navItems, title, children }) {
         </main>
       </div>
 
-      {showUrgentPopup && urgentNotification && (
-        <div className="modal-overlay" onClick={dismissUrgentPopup}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
-            <div className="modal-header">
-              <h3>⚠️ {urgentNotification.title}</h3>
-            </div>
-            <div className="modal-body">
-              <p>{urgentNotification.message}</p>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={dismissUrgentPopup}>
-                لاحقاً
-              </button>
-              <button type="button" className="btn btn-primary" onClick={goToUrgentTask}>
-                عرض المهام
-              </button>
+      {popupNotification && (() => {
+        const typeMeta = {
+          urgent: { icon: '🚨', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.12)', border: 'rgba(239, 68, 68, 0.3)' },
+          error: { icon: '❌', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.12)', border: 'rgba(239, 68, 68, 0.3)' },
+          warning: { icon: '⚠️', color: '#F59E0B', bg: 'rgba(245, 158, 11, 0.12)', border: 'rgba(245, 158, 11, 0.3)' },
+          success: { icon: '✅', color: '#10B981', bg: 'rgba(16, 185, 129, 0.12)', border: 'rgba(16, 185, 129, 0.3)' },
+          info: { icon: '🔔', color: '#6366F1', bg: 'rgba(99, 102, 241, 0.12)', border: 'rgba(99, 102, 241, 0.3)' },
+        }[popupNotification.type] || { icon: '🔔', color: '#6366F1', bg: 'rgba(99, 102, 241, 0.12)', border: 'rgba(99, 102, 241, 0.3)' };
+        const targetPath = getNotificationTarget(popupNotification);
+
+        return (
+          <div className="modal-overlay" onClick={dismissNotificationPopup} style={{ zIndex: 2000 }}>
+            <div
+              className="modal"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                maxWidth: 440,
+                border: `1px solid ${typeMeta.border}`,
+                boxShadow: '0 20px 50px rgba(0, 0, 0, 0.2)',
+                animation: 'montirFadeSlideUp 0.3s cubic-bezier(0.22, 1, 0.36, 1) both',
+              }}
+            >
+              <div className="modal-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: '12px',
+                      background: typeMeta.bg,
+                      color: typeMeta.color,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '18px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {typeMeta.icon}
+                  </span>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1rem' }}>{popupNotification.title || 'إشعار جديد'}</h3>
+                    {popupNotification.created_at && (
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                        {formatNotifTime(popupNotification.created_at)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {remainingUnreadCount > 1 && (
+                  <span
+                    className="badge"
+                    style={{ background: typeMeta.bg, color: typeMeta.color, fontSize: '11px', fontWeight: 700 }}
+                  >
+                    {remainingUnreadCount} إشعارات جديدة
+                  </span>
+                )}
+              </div>
+              <div className="modal-body">
+                <p style={{ margin: 0, lineHeight: 1.7, color: 'var(--color-text)' }}>
+                  {popupNotification.message}
+                </p>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={dismissNotificationPopup}>
+                  تم الاطلاع
+                </button>
+                {targetPath && (
+                  <button type="button" className="btn btn-primary" onClick={goToNotificationTarget}>
+                    عرض التفاصيل ←
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

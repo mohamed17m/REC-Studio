@@ -31,6 +31,9 @@ export default function BookingsCalendarPage({ readOnly: readOnlyProp }) {
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [bookings, setBookings] = useState([]);
   const [clients, setClients] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [clientPackages, setClientPackages] = useState([]);
+  const [assignableUsers, setAssignableUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(null);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -50,8 +53,16 @@ export default function BookingsCalendarPage({ readOnly: readOnlyProp }) {
   const fetchClients = useCallback(async () => {
     if (readOnly) return;
     try {
-      const res = await api.get('/clients?all=1');
-      setClients(res.data.data || res.data || []);
+      const [clientsRes, usersRes, catsRes, cpRes] = await Promise.all([
+        api.get('/clients?all=1'),
+        api.get('/notes/assignable-users'),
+        api.get('/categories'),
+        api.get('/client-packages'),
+      ]);
+      setClients(clientsRes.data.data || clientsRes.data || []);
+      setAssignableUsers(usersRes.data?.users || []);
+      setCategories(catsRes.data || []);
+      setClientPackages((cpRes.data || []).filter((cp) => !cp.is_completed));
     } catch {
       setClients([]);
     }
@@ -141,6 +152,9 @@ export default function BookingsCalendarPage({ readOnly: readOnlyProp }) {
         date={selectedDate}
         bookings={dayBookings}
         clients={clients}
+        categories={categories}
+        clientPackages={clientPackages}
+        assignableUsers={assignableUsers}
         onClose={() => setPanelOpen(false)}
         onBookingAdded={handleBookingAdded}
         onBookingDeleted={handleBookingDeleted}

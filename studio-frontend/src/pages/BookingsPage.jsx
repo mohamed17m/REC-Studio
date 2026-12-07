@@ -45,6 +45,7 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [clientPackages, setClientPackages] = useState([]);
+  const [assignableUsers, setAssignableUsers] = useState([]);
   const toast = useToast();
 
   const fetchData = async () => {
@@ -57,6 +58,7 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
           api.get('/clients?all=1'),
           api.get('/categories'),
           api.get('/client-packages'),
+          api.get('/notes/assignable-users'),
         );
       }
       const results = await Promise.all(requests);
@@ -65,6 +67,7 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
         setClients(results[1].data.data || results[1].data);
         setCategories(results[2].data);
         setClientPackages(results[3].data ? results[3].data.filter((cp) => !cp.is_completed) : []);
+        setAssignableUsers(results[4]?.data?.users || []);
       }
     } catch (e) {
       toast.error('خطأ في تحميل البيانات');
@@ -454,17 +457,26 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
                         {new Date(booking.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' })}
                       </td>
                       <td>{Number(booking.duration_hours || 0).toFixed(1)} س</td>
-                      <td style={{ fontWeight: 700 }}>{booking.status === 'completed' ? `${fmt(booking.total_price)} ج.م` : '—'}</td>
+                      <td>
+                        {(booking.status === 'completed' || (booking.status === 'confirmed' && Number(booking.total_price) > 0)) ? (
+                          <div>
+                            <span style={{ fontWeight: 700 }}>{fmt(Math.max(0, Number(booking.total_price || 0) - Number(booking.discount || 0)))} ج.م</span>
+                            {Number(booking.discount || 0) > 0 && (
+                              <div style={{ fontSize: '11px', color: '#7C3AED' }}>خصم: {fmt(booking.discount)} ج.م</div>
+                            )}
+                          </div>
+                        ) : '—'}
+                      </td>
                       <td style={{ color: 'var(--color-success)', fontWeight: 600 }}>
-                        {booking.status === 'completed' ? `${fmt(booking.amount_paid)} ج.م` : '—'}
+                        {(booking.status === 'completed' || (booking.status === 'confirmed' && Number(booking.amount_paid) > 0)) ? `${fmt(booking.amount_paid)} ج.م` : '—'}
                       </td>
                       <td style={{
                         fontWeight: 600,
-                        color: booking.status === 'completed' && Number(booking.remaining_amount) > 0
+                        color: (booking.status === 'completed' || booking.status === 'confirmed') && Number(booking.remaining_amount) > 0
                           ? 'var(--color-danger)'
                           : 'var(--color-text-muted)',
                       }}>
-                        {booking.status === 'completed' ? `${fmt(booking.remaining_amount)} ج.م` : '—'}
+                        {(booking.status === 'completed' || (booking.status === 'confirmed' && Number(booking.total_price) > 0)) ? `${fmt(booking.remaining_amount)} ج.م` : '—'}
                       </td>
                       <td>
                         <span style={{
@@ -509,6 +521,9 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
             open={showModal}
             onClose={() => setShowModal(false)}
             clients={clients}
+            categories={categories}
+            clientPackages={clientPackages}
+            assignableUsers={assignableUsers}
             toast={toast}
             onSuccess={refreshBookings}
           />
@@ -526,6 +541,7 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
           <CompleteBookingModal
             open={!!completeBooking}
             booking={completeBooking}
+            assignableUsers={assignableUsers}
             toast={toast}
             onClose={() => setCompleteBooking(null)}
             onSuccess={refreshBookings}

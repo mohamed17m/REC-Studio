@@ -7,6 +7,7 @@ use App\Models\Booking;
 use App\Models\Category;
 use App\Models\ClientPackage;
 use App\Services\BookingService;
+use App\Services\TaskManagementService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,7 +15,10 @@ use InvalidArgumentException;
 
 class BookingController extends Controller
 {
-    public function __construct(private BookingService $bookingService) {}
+    public function __construct(
+        private BookingService $bookingService,
+        private TaskManagementService $taskService,
+    ) {}
 
     private function assertCanManageBookings(Request $request): void
     {
@@ -150,13 +154,19 @@ class BookingController extends Controller
     {
         $this->assertCanManageBookings($request);
 
-        $request->validate([
+        $request->validate(array_merge([
             'client_id' => 'required|exists:clients,id',
-            'booking_date' => 'required|date|after_or_equal:today',
+            'booking_date' => 'required|date',
             'start_time' => 'required|date_format:Y-m-d H:i:s',
             'end_time' => 'required|date_format:Y-m-d H:i:s',
             'notes' => 'nullable|string',
-        ]);
+            'category_id' => 'nullable|exists:categories,id',
+            'client_package_id' => 'nullable|exists:client_packages,id',
+            'package_deducted_hours' => 'nullable|numeric|min:0',
+            'reels_count' => 'nullable|integer|min:1',
+            'discount' => 'nullable|numeric|min:0',
+            'amount_paid' => 'nullable|numeric|min:0',
+        ], TaskManagementService::taskAssignmentValidationRules()));
 
         if ($request->end_time <= $request->start_time) {
             return response()->json(['message' => 'وقت النهاية يجب أن يكون بعد وقت البداية'], 422);
@@ -169,27 +179,92 @@ class BookingController extends Controller
         );
 
         $duration = $this->bookingService->calculateDuration($request->start_time, $request->end_time);
+        $taskAssignments = TaskManagementService::normalizeAssignments($request->input('task_assignments'));
+
+        $categoryId = $request->category_id ?: null;
+        $clientPackageId = $request->client_package_id ?: null;
+        $packageDeductedHours = null;
+        $shootingDescription = null;
+        $reelsCount = null;
+        $totalPrice = 0;
+        $discount = (float) ($request->discount ?? 0);
+        $amountPaid = (float) ($request->amount_paid ?? 0);
+        $remainingAmount = 0;
+        $status = 'pending';
+        $confirmedAt = null;
+
+        if ($clientPackageId) {
+            $clientPackage = ClientPackage::with('package')
+                ->where('id', $clientPackageId)
+                ->where('client_id', $request->client_id)
+                ->firstOrFail();
+
+            $packageDeductedHours = (float) ($request->package_deducted_hours ?? $duration);
+            $remaining = $this->bookingService->getPackageRemainingHours($clientPackage);
+            if ($packageDeductedHours > $remaining) {
+                return response()->json([
+                    'message' => "ساعات الخصم ({$packageDeductedHours}) تتخطى المتبقي من الباقة ({$remaining} ساعة).",
+                    'package_remaining_hours' => $remaining,
+                ], 422);
+            }
+
+            $categoryId = null;
+            $shootingDescription = $clientPackage->package?->name ?? 'باقة';
+            $amountPaid = 0;
+            $discount = 0;
+            $status = 'confirmed';
+            $confirmedAt = now();
+        } elseif ($categoryId) {
+            $category = Category::findOrFail($categoryId);
+            $shootingDescription = $category->name;
+            $isCountBased = $this->bookingService->isCountBasedCategory($category);
+
+            if ($isCountBased) {
+                $count = max(1, (int) ($request->reels_count ?? 1));
+                $reelsCount = $count;
+                $duration = (float) $count;
+                $totalPrice = round($category->price_per_hour * $count, 2);
+            } else {
+                $totalPrice = $this->bookingService->calculatePrice($categoryId, $duration);
+            }
+
+            $finalPrice = max(0, $totalPrice - $discount);
+            $remainingAmount = max(0, $finalPrice - $amountPaid);
+            $status = 'confirmed';
+            $confirmedAt = now();
+        }
 
         $booking = Booking::create([
             'client_id' => $request->client_id,
-            'category_id' => null,
+            'category_id' => $categoryId,
             'booked_by' => $request->user()->id,
             'booking_date' => \Carbon\Carbon::parse($request->booking_date)->toDateString(),
             'start_time' => $request->start_time,
             'end_time' => $request->end_time,
             'duration_hours' => $duration,
-            'total_price' => 0,
-            'amount_paid' => 0,
-            'remaining_amount' => 0,
+            'total_price' => $totalPrice,
+            'discount' => $discount,
+            'amount_paid' => $amountPaid,
+            'remaining_amount' => $remainingAmount,
             'points_earned' => 0,
-            'status' => 'pending',
+            'status' => $status,
+            'confirmed_at' => $confirmedAt,
+            'shooting_description' => $shootingDescription,
+            'client_package_id' => $clientPackageId,
+            'package_deducted_hours' => $packageDeductedHours,
+            'reels_count' => $reelsCount,
             'notes' => $request->notes,
+            'task_assignments' => $taskAssignments,
         ]);
+
+        if ($taskAssignments) {
+            $this->taskService->createTasksForBooking($booking, $taskAssignments);
+        }
 
         return response()->json([
             'message' => 'تم إنشاء الحجز بنجاح.',
             'has_time_overlap' => $overlapping->isNotEmpty(),
-            'booking' => $booking->load(['client']),
+            'booking' => $booking->load(['client', 'category', 'clientPackage.package']),
         ], 201);
     }
 
@@ -287,7 +362,7 @@ class BookingController extends Controller
             return response()->json(['message' => 'يجب تأكيد الحجز قبل الإكمال.'], 422);
         }
 
-        $request->validate([
+        $request->validate(array_merge([
             'duration_mode' => 'nullable|in:time_range,hours',
             'actual_start_time' => 'nullable|date_format:Y-m-d H:i:s',
             'actual_end_time' => 'nullable|date_format:Y-m-d H:i:s',
@@ -295,9 +370,24 @@ class BookingController extends Controller
             'unit_count' => 'nullable|integer|min:1',
             'amount_paid' => 'nullable|numeric|min:0',
             'discount' => 'nullable|numeric|min:0',
-        ]);
+            'create_montir_task' => 'nullable|boolean',
+        ], TaskManagementService::taskAssignmentValidationRules()));
 
         $durationMode = $request->input('duration_mode', 'time_range');
+        $createMontirTask = $request->has('create_montir_task')
+            ? $request->boolean('create_montir_task')
+            : true;
+        $taskAssignments = $request->has('task_assignments')
+            ? TaskManagementService::normalizeAssignments($request->input('task_assignments'))
+            : null;
+
+        $effectiveAssignments = $taskAssignments ?? $booking->task_assignments;
+        $hasExistingBookingTasks = $booking->tasks()->where('status', '!=', 'cancelled')->exists();
+        if ($createMontirTask && !$hasExistingBookingTasks && !TaskManagementService::hasAssignedUsers($effectiveAssignments)) {
+            return response()->json([
+                'message' => 'يجب إسناد المهمة لموظف واحد على الأقل عند إنشاء مهام للحجز.',
+            ], 422);
+        }
 
         try {
             $result = $this->bookingService->completeBooking(
@@ -310,6 +400,8 @@ class BookingController extends Controller
                 $durationMode,
                 $request->filled('unit_count') ? (int) $request->unit_count : $booking->reels_count,
                 (float) ($request->discount ?? 0),
+                $createMontirTask,
+                $taskAssignments,
             );
         } catch (InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

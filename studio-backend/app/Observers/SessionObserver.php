@@ -16,7 +16,9 @@ class SessionObserver
 
     public function created(Session $session): void
     {
-        $this->taskService->createMontirTaskForSession($session);
+        if (!$session->skipMontirTask) {
+            $this->taskService->createTasksForSession($session, $session->taskAssignments);
+        }
 
         $date = Carbon::parse($session->session_date)->toDateString();
         $this->superAdminNotifier->notify(

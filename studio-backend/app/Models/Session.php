@@ -11,6 +11,16 @@ class Session extends Model
 
     protected $table = 'studio_sessions';
 
+    /**
+     * Transient flag (not persisted) to skip auto-creating a Montir task in SessionObserver.
+     */
+    public bool $skipMontirTask = false;
+
+    /**
+     * Transient assignment payload (not persisted) used by SessionObserver.
+     */
+    public ?array $taskAssignments = null;
+
     protected $fillable = [
         'client_id',
         'category_id',
@@ -39,6 +49,7 @@ class Session extends Model
             'end_time' => 'datetime',
             'duration_hours' => 'decimal:2',
             'total_price' => 'decimal:2',
+            'discount' => 'decimal:2',
             'amount_paid' => 'decimal:2',
             'remaining_amount' => 'decimal:2',
             'package_deducted_hours' => 'decimal:2',
@@ -71,6 +82,11 @@ class Session extends Model
     public function task()
     {
         return $this->morphOne(Task::class, 'taskable');
+    }
+
+    public function tasks()
+    {
+        return $this->morphMany(Task::class, 'taskable');
     }
 
     public function clientPackage()

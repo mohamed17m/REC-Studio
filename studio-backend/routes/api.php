@@ -54,10 +54,18 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Tasks (all roles, filtered by role internally)
     Route::get('/tasks/stats', [TaskController::class, 'stats']);
+    Route::get('/tasks/tracking', [TaskController::class, 'tracking'])->middleware('role:super_admin,receptionist,montir');
     Route::get('/tasks', [TaskController::class, 'index']);
     Route::get('/tasks/{task}', [TaskController::class, 'show']);
     Route::patch('/tasks/{task}', [TaskController::class, 'update']);
+    Route::post('/tasks/{task}/transfer-request', [TaskController::class, 'requestTransfer']);
     Route::delete('/tasks/{task}', [TaskController::class, 'destroy']);
+
+    Route::middleware('role:super_admin,receptionist')->group(function () {
+        Route::get('/task-transfers', [TaskController::class, 'pendingTransfers']);
+        Route::post('/task-transfers/{transfer}/approve', [TaskController::class, 'approveTransfer']);
+        Route::post('/task-transfers/{transfer}/reject', [TaskController::class, 'rejectTransfer']);
+    });
 
     // Categories (read for all, CUD for admin)
     Route::get('/categories', [CategoryController::class, 'index']);

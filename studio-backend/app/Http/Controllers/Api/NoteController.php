@@ -18,8 +18,9 @@ class NoteController extends Controller
     public function assignableUsers(): JsonResponse
     {
         $users = User::where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'name', 'role']);
+            ->get(['id', 'name', 'role'])
+            ->sortBy('name')
+            ->values();
 
         return response()->json(['users' => $users]);
     }

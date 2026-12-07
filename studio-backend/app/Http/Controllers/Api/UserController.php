@@ -30,6 +30,7 @@ class UserController extends Controller
                     ->where('status', 'completed')
                     ->where('is_approved', true)
                     ->where('taskable_type', Session::class)
+                    ->where(fn ($q) => $q->whereNull('task_role')->orWhereIn('task_role', ['editing', 'all']))
                     ->with('taskable.category')
                     ->get();
                 foreach ($completedTasks as $task) {

@@ -173,10 +173,12 @@ class BookingService
         string $durationMode = 'time_range',
         ?int $unitCount = null,
         float $discount = 0,
+        bool $createMontirTask = true,
+        ?array $taskAssignments = null,
     ): array {
         return DB::transaction(function () use (
             $booking, $amountPaid, $conductedByUserId, $actualStartTime, $actualEndTime,
-            $actualHours, $durationMode, $unitCount, $discount
+            $actualHours, $durationMode, $unitCount, $discount, $createMontirTask, $taskAssignments
         ) {
             $financials = $this->calculateFinancials(
                 $booking,
@@ -207,7 +209,11 @@ class BookingService
 
             $sessionDate = Carbon::parse($actualStartTime)->toDateString();
 
-            $session = Session::create([
+            $existingBookingTasks = $booking->tasks()->where('status', '!=', 'cancelled')->get();
+            $assignmentsChanged = $taskAssignments !== null && $taskAssignments != $booking->task_assignments;
+            $shouldReuseBookingTasks = $createMontirTask && $existingBookingTasks->isNotEmpty() && !$assignmentsChanged;
+
+            $session = new Session([
                 'client_id' => $booking->client_id,
                 'category_id' => $booking->category_id,
                 'conducted_by' => $conductedByUserId,
@@ -226,9 +232,28 @@ class BookingService
                 'client_package_id' => $booking->client_package_id,
                 'package_deducted_hours' => $booking->client_package_id ? $packageDeductedHours : 0,
             ]);
+            $session->skipMontirTask = !$createMontirTask || $shouldReuseBookingTasks;
+            $session->taskAssignments = $taskAssignments ?? $booking->task_assignments;
+            $session->save();
 
-            // ضمان إنشاء مهمة المونتير (مرتبطة بالجلسة مثل الجلسات اليدوية)
-            $this->taskService->createMontirTaskForSession($session);
+            if ($shouldReuseBookingTasks) {
+                $baseTitle = $this->taskService->buildSessionBaseTitle($session);
+                foreach ($existingBookingTasks as $bt) {
+                    $label = TaskManagementService::ROLE_LABELS[$bt->task_role] ?? null;
+                    $bt->update([
+                        'taskable_type' => Session::class,
+                        'taskable_id' => $session->id,
+                        'title' => $label ? "[{$label}] {$baseTitle}" : $baseTitle,
+                    ]);
+                }
+            } else {
+                if ($existingBookingTasks->isNotEmpty()) {
+                    $booking->tasks()->where('status', '!=', 'cancelled')->update(['status' => 'cancelled']);
+                }
+                if ($createMontirTask) {
+                    $this->taskService->createTasksForSession($session, $session->taskAssignments);
+                }
+            }
 
             $client = Client::findOrFail($booking->client_id);
             $client->increment('total_spent', $financials['final_price']);
@@ -254,11 +279,10 @@ class BookingService
             if ($unitCount !== null) {
                 $bookingUpdate['reels_count'] = $unitCount;
             }
-            $booking->update($bookingUpdate);
-
-            if ($booking->task) {
-                $booking->task->update(['status' => 'cancelled']);
+            if ($taskAssignments !== null) {
+                $bookingUpdate['task_assignments'] = $taskAssignments;
             }
+            $booking->update($bookingUpdate);
 
             return [
                 'booking' => $booking->fresh()->load(['client', 'category', 'clientPackage']),

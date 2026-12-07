@@ -17,14 +17,15 @@ export default function LoginPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!phone || !password) {
+    const cleanPhone = phone.trim();
+    if (!cleanPhone || !password) {
       toast.error('الرجاء إدخال رقم الهاتف وكلمة المرور.');
       return;
     }
 
     setLoading(true);
     try {
-      const phoneHash = CryptoJS.SHA256(phone).toString();
+      const phoneHash = CryptoJS.SHA256(cleanPhone).toString();
       const userData = await login(phoneHash, password);
 
       if (userData.is_first_login) {
