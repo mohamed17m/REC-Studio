@@ -4449,6 +4449,55 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   color: var(--color-success);
 }
 
+.duration-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.duration-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-input);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.duration-preset-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-text);
+}
+
+.duration-preset-chip.active {
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary);
+  color: var(--color-primary-light);
+}
+
+.duration-preset-hours {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.duration-live-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  color: var(--color-text);
+  font-size: 12.5px;
+}
+
 .past-date-banner {
   display: flex;
   align-items: center;

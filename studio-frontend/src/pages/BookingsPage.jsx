@@ -18,6 +18,7 @@ import CompleteBookingModal from '../components/bookings/CompleteBookingModal';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { formatDateShort } from '../utils/dateUtils';
+import { formatHours } from '../components/bookings/bookingUtils';
 
 ChartJS.register(ArcElement, CategoryScale, LinearScale, BarElement, Tooltip, Legend);
 
@@ -155,7 +156,7 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
       { label: 'حجوزات اليوم', value: s.today_bookings, icon: '📌', color: '#CC0000', bg: 'rgba(204,0,0,0.08)', border: 'rgba(204,0,0,0.2)' },
       { label: 'إيرادات الشهر', value: `${fmt(s.month_revenue)} ج.م`, icon: '💰', color: '#10B981', bg: 'rgba(16,185,129,0.08)', border: 'rgba(16,185,129,0.2)', change: revenueChange !== null ? Number(revenueChange) >= 0 : null },
       { label: 'إجمالي الإيرادات', value: `${fmt(s.total_revenue)} ج.م`, icon: '📈', color: '#0D9488', bg: 'rgba(13,148,136,0.08)', border: 'rgba(13,148,136,0.2)' },
-      { label: 'ساعات التصوير', value: `${Number(s.total_hours || 0).toFixed(1)} س`, icon: '📷', color: '#7C3AED', bg: 'rgba(124,58,237,0.08)', border: 'rgba(124,58,237,0.2)' },
+      { label: 'ساعات التصوير', value: `${formatHours(s.total_hours)} س`, icon: '📷', color: '#7C3AED', bg: 'rgba(124,58,237,0.08)', border: 'rgba(124,58,237,0.2)' },
     ];
 
     const statusDoughnut = {
@@ -456,7 +457,7 @@ export default function BookingsPage({ readOnly: readOnlyProp }) {
                         {' – '}
                         {new Date(booking.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' })}
                       </td>
-                      <td>{Number(booking.duration_hours || 0).toFixed(1)} س</td>
+                      <td>{formatHours(booking.duration_hours)} س</td>
                       <td>
                         {(booking.status === 'completed' || (booking.status === 'confirmed' && Number(booking.total_price) > 0)) ? (
                           <div>

@@ -3,9 +3,13 @@ import api from '../../services/api';
 import { bookingDateKey, toCairoDateString } from '../../utils/dateUtils';
 import TaskAssignmentsSelector, { createDefaultTaskAssignments, validateTaskAssignments } from '../tasks/TaskAssignmentsSelector';
 import {
+  DURATION_PRESETS,
   buildBookingDateTimes,
   buildTimesFromHours,
+  computeDurationHours,
   fmt,
+  formatDurationArabic,
+  formatHours,
   isoToTimeInput,
   isCountBasedCategory,
   countUnitLabel,
@@ -25,6 +29,7 @@ export default function CompleteBookingModal({ open, booking, assignableUsers = 
     actual_start_time: '',
     actual_end_time: '',
     actual_hours: '',
+    package_deducted_hours: '',
     unit_count: 1,
     amount_paid: '',
     discount: '',
@@ -39,7 +44,8 @@ export default function CompleteBookingModal({ open, booking, assignableUsers = 
       duration_mode: 'time_range',
       actual_start_time: isoToTimeInput(booking.start_time),
       actual_end_time: isoToTimeInput(booking.end_time),
-      actual_hours: booking.duration_hours || '',
+      actual_hours: booking.duration_hours ? formatHours(booking.duration_hours) : '',
+      package_deducted_hours: (booking.package_deducted_hours || booking.duration_hours) ? formatHours(booking.package_deducted_hours || booking.duration_hours) : '',
       unit_count: booking.reels_count || 1,
       amount_paid: booking.amount_paid ? String(booking.amount_paid) : '',
       discount: booking.discount || '',
@@ -64,27 +70,23 @@ export default function CompleteBookingModal({ open, booking, assignableUsers = 
   const hourlyCategory = category && !countBased && !usePackage;
   const pricePerUnit = Number(category?.price_per_hour || 0);
 
+  const activeDurationHours = useMemo(() => {
+    if (countBased) return Math.max(1, Number(form.unit_count) || 1);
+    if (form.duration_mode === 'hours') {
+      const h = Number(form.actual_hours);
+      return h > 0 ? Number(h.toFixed(2)) : 0;
+    }
+    return computeDurationHours(form.actual_start_time, form.actual_end_time);
+  }, [countBased, form.unit_count, form.duration_mode, form.actual_hours, form.actual_start_time, form.actual_end_time]);
+
   const estimatedTotal = useMemo(() => {
     if (!open || !b) return 0;
     if (usePackage || !category) return 0;
     if (countBased) {
       return pricePerUnit * Math.max(1, Number(form.unit_count) || 1);
     }
-    if (form.duration_mode === 'hours') {
-      const h = Number(form.actual_hours);
-      if (h > 0) return pricePerUnit * h;
-    } else if (form.actual_start_time && form.actual_end_time && bookingDate) {
-      const { start_time, end_time } = buildBookingDateTimes(
-        bookingDate,
-        form.actual_start_time,
-        form.actual_end_time,
-      );
-      const ms = new Date(end_time) - new Date(start_time);
-      const h = ms / (1000 * 60 * 60);
-      if (h > 0) return pricePerUnit * h;
-    }
-    return 0;
-  }, [open, b, form, countBased, usePackage, category, pricePerUnit, bookingDate]);
+    return activeDurationHours > 0 ? Number((pricePerUnit * activeDurationHours).toFixed(2)) : 0;
+  }, [open, b, form.unit_count, countBased, usePackage, category, pricePerUnit, activeDurationHours]);
 
   if (!open || !booking) return null;
 
@@ -141,6 +143,9 @@ export default function CompleteBookingModal({ open, booking, assignableUsers = 
       payload.actual_start_time = start_time;
       payload.actual_end_time = end_time;
     } else if (hourlyCategory || usePackage) {
+      if (usePackage && form.package_deducted_hours) {
+        payload.package_deducted_hours = Number(form.package_deducted_hours);
+      }
       if (form.duration_mode === 'hours') {
         const hours = Number(form.actual_hours);
         payload.duration_mode = 'hours';
@@ -269,7 +274,15 @@ export default function CompleteBookingModal({ open, booking, assignableUsers = 
                             type="time"
                             className="form-input"
                             value={form.actual_start_time}
-                            onChange={(e) => setForm({ ...form, actual_start_time: e.target.value })}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              const nextDur = computeDurationHours(nextStart, form.actual_end_time);
+                              setForm((prev) => ({
+                                ...prev,
+                                actual_start_time: nextStart,
+                                ...(usePackage && nextDur > 0 ? { package_deducted_hours: formatHours(nextDur) } : {}),
+                              }));
+                            }}
                             dir="ltr"
                           />
                         </div>
@@ -279,7 +292,15 @@ export default function CompleteBookingModal({ open, booking, assignableUsers = 
                             type="time"
                             className="form-input"
                             value={form.actual_end_time}
-                            onChange={(e) => setForm({ ...form, actual_end_time: e.target.value })}
+                            onChange={(e) => {
+                              const nextEnd = e.target.value;
+                              const nextDur = computeDurationHours(form.actual_start_time, nextEnd);
+                              setForm((prev) => ({
+                                ...prev,
+                                actual_end_time: nextEnd,
+                                ...(usePackage && nextDur > 0 ? { package_deducted_hours: formatHours(nextDur) } : {}),
+                              }));
+                            }}
                             dir="ltr"
                           />
                         </div>
@@ -292,8 +313,66 @@ export default function CompleteBookingModal({ open, booking, assignableUsers = 
                           step="0.25"
                           min={0.25}
                           className="form-input"
+                          placeholder="0.25 / 0.5 / 0.75 / 1"
                           value={form.actual_hours}
-                          onChange={(e) => setForm({ ...form, actual_hours: e.target.value })}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setForm((prev) => ({
+                              ...prev,
+                              actual_hours: val,
+                              ...(usePackage && Number(val) > 0 ? { package_deducted_hours: formatHours(val) } : {}),
+                            }));
+                          }}
+                          dir="ltr"
+                        />
+                      </div>
+                    )}
+
+                    <div className="duration-presets-row">
+                      {DURATION_PRESETS.map((preset) => {
+                        const isSelected = activeDurationHours > 0 && Math.abs(activeDurationHours - preset.hours) < 0.01;
+                        return (
+                          <button
+                            key={preset.hours}
+                            type="button"
+                            className={`duration-preset-chip ${isSelected ? 'active' : ''}`}
+                            onClick={() => {
+                              const baseStart = form.actual_start_time || isoToTimeInput(b.start_time) || '10:00';
+                              const nextEnd = addHoursToTimeInput(baseStart, preset.hours);
+                              setForm((prev) => ({
+                                ...prev,
+                                duration_mode: 'hours',
+                                actual_hours: formatHours(preset.hours),
+                                actual_start_time: baseStart,
+                                actual_end_time: nextEnd,
+                                ...(usePackage ? { package_deducted_hours: formatHours(preset.hours) } : {}),
+                              }));
+                            }}
+                          >
+                            <span>{preset.label}</span>
+                            <span className="duration-preset-hours" dir="ltr">({preset.hours} س)</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeDurationHours > 0 && (
+                      <div className="duration-live-badge">
+                        <span>⏱️ المدة الفعلية:</span>
+                        <strong>{formatDurationArabic(activeDurationHours)}</strong>
+                      </div>
+                    )}
+
+                    {usePackage && (
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">📦 ساعات الخصم من الباقة</label>
+                        <input
+                          type="number"
+                          step="0.25"
+                          min={0.25}
+                          className="form-input"
+                          value={form.package_deducted_hours}
+                          onChange={(e) => setForm({ ...form, package_deducted_hours: e.target.value })}
                           dir="ltr"
                         />
                       </div>

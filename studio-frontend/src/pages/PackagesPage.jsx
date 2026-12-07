@@ -357,7 +357,7 @@ export default function PackagesPage() {
                 <div className="form-row">
                   <div className="form-group">
                     <label className="form-label">عدد الساعات الإجمالي</label>
-                    <input type="number" step="0.5" className="form-input" required value={form.total_hours} onChange={e => setForm({...form, total_hours: e.target.value})} dir="ltr" />
+                    <input type="number" step="0.25" min="0.25" className="form-input" required value={form.total_hours} onChange={e => setForm({...form, total_hours: e.target.value})} dir="ltr" />
                   </div>
                   <div className="form-group">
                     <label className="form-label">سعر الباقة (ج.م)</label>

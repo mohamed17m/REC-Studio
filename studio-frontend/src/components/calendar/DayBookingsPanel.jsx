@@ -3,11 +3,15 @@ import api from '../../services/api';
 import { formatDate, toCairoDateString } from '../../utils/dateUtils';
 import {
   buildBookingDateTimes,
+  computeDurationHours,
+  formatDurationArabic,
+  formatHours,
   formatTimeRange,
   fmt,
   isCountBasedCategory,
   countUnitLabel,
 } from '../bookings/bookingUtils';
+import DurationTimeSelector from '../bookings/DurationTimeSelector';
 import ConfirmDialog from '../ConfirmDialog';
 import TaskAssignmentsSelector, { createDefaultTaskAssignments, validateTaskAssignments } from '../tasks/TaskAssignmentsSelector';
 
@@ -99,16 +103,14 @@ export default function DayBookingsPanel({
     }
   }, [form.client_id, activeClientPackages]);
 
-  const durationHours = useMemo(() => {
-    if (!date || !form.start_time || !form.end_time) return 0;
-    const { start_time, end_time } = buildBookingDateTimes(date, form.start_time, form.end_time);
-    const ms = new Date(end_time) - new Date(start_time);
-    return ms > 0 ? Number((ms / (1000 * 60 * 60)).toFixed(2)) : 0;
-  }, [date, form.start_time, form.end_time]);
+  const durationHours = useMemo(
+    () => computeDurationHours(form.start_time, form.end_time),
+    [form.start_time, form.end_time],
+  );
 
   useEffect(() => {
     if (form.packageMode === 'existing' && durationHours > 0) {
-      setForm((prev) => ({ ...prev, package_deducted_hours: String(durationHours) }));
+      setForm((prev) => ({ ...prev, package_deducted_hours: formatHours(durationHours) }));
     }
   }, [form.packageMode, durationHours]);
 
@@ -487,28 +489,13 @@ export default function DayBookingsPanel({
                       </div>
                     )}
 
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label className="form-label">⏰ من الساعة</label>
-                        <input
-                          type="time"
-                          className="form-input"
-                          value={form.start_time}
-                          onChange={(e) => setForm({ ...form, start_time: e.target.value })}
-                          dir="ltr"
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label className="form-label">⏱️ إلى الساعة</label>
-                        <input
-                          type="time"
-                          className="form-input"
-                          value={form.end_time}
-                          onChange={(e) => setForm({ ...form, end_time: e.target.value })}
-                          dir="ltr"
-                        />
-                      </div>
-                    </div>
+                    <DurationTimeSelector
+                      startTime={form.start_time}
+                      endTime={form.end_time}
+                      onChangeTimes={(nextStart, nextEnd) => setForm((prev) => ({ ...prev, start_time: nextStart, end_time: nextEnd }))}
+                      startLabel="⏰ من الساعة"
+                      endLabel="⏱️ إلى الساعة"
+                    />
 
                     <div className="form-group">
                       <label className="form-label">📝 ملاحظات إضافية (اختياري)</label>
@@ -533,7 +520,7 @@ export default function DayBookingsPanel({
                       <div className="wizard-summary-item">
                         <div className="wizard-summary-label">⏱️ الوقت والمدة</div>
                         <div className="wizard-summary-val" dir="ltr">
-                          {form.start_time}–{form.end_time} ({durationHours} س)
+                          {form.start_time}–{form.end_time} · {formatDurationArabic(durationHours)}
                         </div>
                       </div>
                     </div>

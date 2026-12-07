@@ -692,4 +692,119 @@ class PastDateRecordsTest extends TestCase
         $this->assertSame(2, $trackRes->json('summary.completed_count'));
         $this->assertCount(1, $trackRes->json('transfers'));
     }
+
+    public function test_bookings_and_sessions_accept_quarter_half_and_three_quarter_hours(): void
+    {
+        $actors = $this->seedActors();
+        $category = Category::create([
+            'name' => 'تصوير فوتوغرافي',
+            'price_per_hour' => 200,
+            'points_per_session' => 5,
+            'montir_points_per_hour' => 10,
+            'is_active' => true,
+        ]);
+
+        $date = now()->toDateString();
+
+        // 1) Booking: 15 min (0.25h), 30 min (0.5h), 45 min (0.75h)
+        foreach ([
+            ['end' => '10:15:00', 'hours' => 0.25, 'price' => 50.0],
+            ['end' => '10:30:00', 'hours' => 0.50, 'price' => 100.0],
+            ['end' => '10:45:00', 'hours' => 0.75, 'price' => 150.0],
+        ] as $case) {
+            $res = $this->actingAs($actors['receptionist'])->postJson('/api/bookings', [
+                'client_id' => $actors['client']->id,
+                'category_id' => $category->id,
+                'booking_date' => $date,
+                'start_time' => "{$date} 10:00:00",
+                'end_time' => "{$date} {$case['end']}",
+            ]);
+            $res->assertStatus(201);
+            $booking = $res->json('booking');
+            $this->assertEquals($case['hours'], (float) $booking['duration_hours']);
+            $this->assertEquals($case['price'], (float) $booking['total_price']);
+        }
+
+        // 2) Complete a 1h package booking as 0.5h (half hour) in hours mode without explicit actual_start/end
+        $package = \App\Models\Package::create([
+            'name' => 'باقة 5 ساعات',
+            'total_hours' => 5,
+            'price' => 500,
+            'is_active' => true,
+        ]);
+        $clientPkg = \App\Models\ClientPackage::create([
+            'client_id' => $actors['client']->id,
+            'package_id' => $package->id,
+            'total_hours' => 5,
+            'used_hours' => 0,
+            'total_price' => 500,
+            'discount' => 0,
+            'amount_paid' => 500,
+            'is_completed' => false,
+        ]);
+
+        $pkgBookingRes = $this->actingAs($actors['receptionist'])->postJson('/api/bookings', [
+            'client_id' => $actors['client']->id,
+            'client_package_id' => $clientPkg->id,
+            'package_deducted_hours' => 1,
+            'booking_date' => $date,
+            'start_time' => "{$date} 12:00:00",
+            'end_time' => "{$date} 13:00:00",
+        ]);
+        $pkgBookingRes->assertStatus(201);
+        $pkgBookingId = $pkgBookingRes->json('booking.id');
+
+        $completeRes = $this->actingAs($actors['receptionist'])->postJson("/api/bookings/{$pkgBookingId}/complete", [
+            'duration_mode' => 'hours',
+            'actual_hours' => 0.5,
+            'create_montir_task' => false,
+        ]);
+        $completeRes->assertStatus(200);
+        $this->assertEquals(0.5, (float) $completeRes->json('session.duration_hours'));
+        $this->assertEquals(0.5, (float) $completeRes->json('session.package_deducted_hours'));
+        $this->assertSame(
+            30,
+            (int) \Carbon\Carbon::parse($completeRes->json('session.start_time'))
+                ->diffInMinutes(\Carbon\Carbon::parse($completeRes->json('session.end_time')))
+        );
+        $this->assertEquals(0.5, (float) $clientPkg->fresh()->used_hours);
+
+        // 3) Direct Session: 15 min (0.25h), 30 min (0.5h), 45 min (0.75h)
+        foreach ([
+            ['end' => '14:15:00', 'hours' => 0.25, 'price' => 50.0],
+            ['end' => '14:30:00', 'hours' => 0.50, 'price' => 100.0],
+            ['end' => '14:45:00', 'hours' => 0.75, 'price' => 150.0],
+        ] as $case) {
+            $sRes = $this->actingAs($actors['receptionist'])->postJson('/api/sessions', [
+                'client_id' => $actors['client']->id,
+                'category_id' => $category->id,
+                'session_date' => $date,
+                'start_time' => "{$date} 14:00:00",
+                'end_time' => "{$date} {$case['end']}",
+                'create_montir_task' => false,
+            ]);
+            $sRes->assertStatus(201);
+            $session = $sRes->json('session');
+            $this->assertEquals($case['hours'], (float) $session['duration_hours']);
+            $this->assertEquals($case['price'], (float) $session['total_price']);
+        }
+
+        // 4) Direct Package Session: 15 min (0.25h) and 45 min (0.75h)
+        foreach (['15:15:00' => 0.25, '15:45:00' => 0.75] as $endTime => $expectedHours) {
+            $pkgSessionRes = $this->actingAs($actors['receptionist'])->postJson('/api/sessions', [
+                'client_id' => $actors['client']->id,
+                'client_package_id' => $clientPkg->id,
+                'session_date' => $date,
+                'start_time' => "{$date} 15:00:00",
+                'end_time' => "{$date} {$endTime}",
+                'create_montir_task' => false,
+            ]);
+            $pkgSessionRes->assertStatus(201);
+            $this->assertEquals($expectedHours, (float) $pkgSessionRes->json('session.duration_hours'));
+            $this->assertEquals($expectedHours, (float) $pkgSessionRes->json('session.package_deducted_hours'));
+        }
+
+        // Total package used: 0.5 + 0.25 + 0.75 = 1.5 hours
+        $this->assertEquals(1.5, (float) $clientPkg->fresh()->used_hours);
+    }
 }

@@ -367,6 +367,7 @@ class BookingController extends Controller
             'actual_start_time' => 'nullable|date_format:Y-m-d H:i:s',
             'actual_end_time' => 'nullable|date_format:Y-m-d H:i:s',
             'actual_hours' => 'nullable|numeric|min:0.25',
+            'package_deducted_hours' => 'nullable|numeric|min:0.25',
             'unit_count' => 'nullable|integer|min:1',
             'amount_paid' => 'nullable|numeric|min:0',
             'discount' => 'nullable|numeric|min:0',
@@ -402,6 +403,7 @@ class BookingController extends Controller
                 (float) ($request->discount ?? 0),
                 $createMontirTask,
                 $taskAssignments,
+                $request->filled('package_deducted_hours') ? (float) $request->package_deducted_hours : null,
             );
         } catch (InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

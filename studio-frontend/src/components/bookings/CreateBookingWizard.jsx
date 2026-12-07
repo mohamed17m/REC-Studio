@@ -4,12 +4,16 @@ import api from '../../services/api';
 import ConfirmDialog from '../ConfirmDialog';
 import {
   buildBookingDateTimes,
+  computeDurationHours,
+  formatDurationArabic,
+  formatHours,
   formatTimeRange,
   getOverlappingBookings,
   fmt,
   isCountBasedCategory,
   countUnitLabel,
 } from './bookingUtils';
+import DurationTimeSelector from './DurationTimeSelector';
 import { toCairoDateString } from '../../utils/dateUtils';
 import TaskAssignmentsSelector, { createDefaultTaskAssignments, validateTaskAssignments } from '../tasks/TaskAssignmentsSelector';
 
@@ -108,16 +112,14 @@ export default function CreateBookingWizard({
     }
   }, [form.client_id, isNewClient, activeClientPackages]);
 
-  const durationHours = useMemo(() => {
-    if (!form.booking_date || !form.start_time || !form.end_time) return 0;
-    const { start_time, end_time } = buildBookingDateTimes(form.booking_date, form.start_time, form.end_time);
-    const ms = new Date(end_time) - new Date(start_time);
-    return ms > 0 ? Number((ms / (1000 * 60 * 60)).toFixed(2)) : 0;
-  }, [form.booking_date, form.start_time, form.end_time]);
+  const durationHours = useMemo(
+    () => computeDurationHours(form.start_time, form.end_time),
+    [form.start_time, form.end_time],
+  );
 
   useEffect(() => {
     if (form.packageMode === 'existing' && durationHours > 0) {
-      setForm((prev) => ({ ...prev, package_deducted_hours: String(durationHours) }));
+      setForm((prev) => ({ ...prev, package_deducted_hours: formatHours(durationHours) }));
     }
   }, [form.packageMode, durationHours]);
 
@@ -324,16 +326,29 @@ export default function CreateBookingWizard({
                     </div>
                   )}
 
-                  <div className="form-row">
-                    <div className="form-group"><label className="form-label">⏰ وقت البداية</label><input type="time" className="form-input" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} dir="ltr" /></div>
-                    <div className="form-group"><label className="form-label">⏱️ وقت النهاية</label><input type="time" className="form-input" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} dir="ltr" /></div>
-                  </div>
+                  <DurationTimeSelector
+                    startTime={form.start_time}
+                    endTime={form.end_time}
+                    onChangeTimes={(nextStart, nextEnd) => setForm((prev) => ({ ...prev, start_time: nextStart, end_time: nextEnd }))}
+                  />
                   <div className="form-group"><label className="form-label">📝 ملاحظات (اختياري)</label><textarea className="form-input" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
                 </div>
               )}
 
               {step === 2 && (
                 <div className="session-section-card">
+                  <div className="wizard-summary-grid">
+                    <div className="wizard-summary-item">
+                      <div className="wizard-summary-label">👤 العميل</div>
+                      <div className="wizard-summary-val">{clientName || '—'}</div>
+                    </div>
+                    <div className="wizard-summary-item">
+                      <div className="wizard-summary-label">⏱️ الوقت والمدة</div>
+                      <div className="wizard-summary-val" dir="ltr">
+                        {form.start_time}–{form.end_time} · {formatDurationArabic(durationHours)}
+                      </div>
+                    </div>
+                  </div>
                   {selectedClient && Number(selectedClient.balance || 0) > 0 && (
                     <div className="session-card-status-banner debt" style={{ fontSize: '12.5px' }}>
                       <span>⚠️ مديونية سابقة على العميل</span>
@@ -490,8 +505,8 @@ export default function CreateBookingWizard({
                       <div className="wizard-summary-val">{clientName} — {usePackage ? (selectedPkg?.package?.name || 'باقة') : (selectedCategory?.name || '—')}</div>
                     </div>
                     <div className="wizard-summary-item">
-                      <div className="wizard-summary-label">الموعد</div>
-                      <div className="wizard-summary-val" dir="ltr">{form.booking_date} {form.start_time}–{form.end_time}</div>
+                      <div className="wizard-summary-label">الموعد والمدة</div>
+                      <div className="wizard-summary-val" dir="ltr">{form.booking_date} {form.start_time}–{form.end_time} ({formatDurationArabic(durationHours)})</div>
                     </div>
                   </div>
                   {overlapping.length > 0 && (

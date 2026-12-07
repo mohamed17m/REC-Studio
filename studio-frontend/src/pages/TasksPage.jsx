@@ -12,6 +12,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { ROLE_LABELS_AR } from '../components/tasks/TaskAssignmentsSelector';
 import { getOrderedSiblingStages, getBlockingPrecedingStage } from '../utils/taskSequence';
+import { formatHours } from '../components/bookings/bookingUtils';
 
 const TASK_ROLE_BADGES = {
   shooting: { label: '📸 تصوير', color: '#38BDF8', bg: 'rgba(56, 189, 248, 0.14)' },
@@ -664,7 +665,7 @@ export default function TasksPage({ filterStatus }) {
                 <div className="session-card-meta">
                   <span>📅 {formatCairoDateTime(task.created_at)}</span>
                   {task.taskable?.duration_hours !== undefined && (
-                    <span>🎬 الجلسة: {Number(task.taskable.duration_hours).toFixed(1)} س</span>
+                    <span>🎬 الجلسة: {formatHours(task.taskable.duration_hours)} س</span>
                   )}
                 </div>
 

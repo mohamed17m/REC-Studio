@@ -6,6 +6,9 @@ import CryptoJS from 'crypto-js';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import TaskAssignmentsSelector, { createDefaultTaskAssignments, validateTaskAssignments } from '../components/tasks/TaskAssignmentsSelector';
+import DurationTimeSelector from '../components/bookings/DurationTimeSelector';
+import { computeDurationHours, formatDurationArabic, formatHours } from '../components/bookings/bookingUtils';
+import { addDaysToDateString } from '../utils/dateUtils';
 import { Doughnut } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -106,33 +109,34 @@ export default function SessionsPage() {
   useEffect(() => { fetchSessions(); fetchDeps(); }, []);
 
   useEffect(() => {
-    // Skip time-based calculation for Reels — handled by separate useEffect
     const selCat = categories.find(c => c.id == form.category_id);
-    if (selCat && selCat.name.includes('ريلز')) return;
+    if (packageMode === 'normal' && selCat && selCat.name.includes('ريلز')) {
+      setPackageWarning('');
+      return;
+    }
 
-    if (form.category_id && form.start_time && form.end_time) {
-      const start = new Date(`2000-01-01T${form.start_time}`);
-      let end = new Date(`2000-01-01T${form.end_time}`);
-      if (end <= start) end.setDate(end.getDate() + 1);
-      const hours = (end - start) / (1000 * 60 * 60);
-      
+    if (form.start_time && form.end_time) {
+      const hours = computeDurationHours(form.start_time, form.end_time);
+
       if (packageMode === 'existing' || packageMode === 'new_package') {
-        setForm(prev => ({...prev, package_deducted_hours: hours.toFixed(2)}));
+        setForm(prev => {
+          const nextDeduct = hours > 0 ? formatHours(hours) : '';
+          return prev.package_deducted_hours === nextDeduct ? prev : { ...prev, package_deducted_hours: nextDeduct };
+        });
       }
 
-      const cat = categories.find(c => c.id == form.category_id);
-      if (cat && hours > 0) {
-        setEstimatedTotal(packageMode === 'normal' ? hours * cat.price_per_hour : 0);
+      if (packageMode === 'normal' && selCat && hours > 0) {
+        setEstimatedTotal(Number((hours * selCat.price_per_hour).toFixed(2)));
       } else {
         setEstimatedTotal(0);
       }
-      
+
       if (packageMode === 'existing') {
         const cp = clientPackages.find(p => p.id == form.client_package_id);
-        if (cp) {
+        if (cp && hours > 0) {
           const rem = Number(cp.total_hours) - Number(cp.used_hours);
           if (hours > rem) {
-            setPackageWarning(`الرصيد المتبقي للباقة (${rem} ساعة) فقط لا يكفي لتغطية الجلسة بالكامل. سيتم احتساب ${rem} ساعة من الباقة، والباقي برجاء إضافته كجلسة فردية منفصلة بالسعر العادي أو عن طريق تفعيل باقة جديدة.`);
+            setPackageWarning(`الرصيد المتبقي للباقة (${formatHours(rem)} ساعة) فقط لا يكفي لتغطية الجلسة بالكامل (${formatHours(hours)} ساعة). يرجى تعديل المدة لتناسب الرصيد المتبقي.`);
           } else {
             setPackageWarning('');
           }
@@ -146,7 +150,7 @@ export default function SessionsPage() {
       setEstimatedTotal(0);
       setPackageWarning('');
     }
-  }, [form.category_id, form.start_time, form.end_time, categories, packageMode, reelsCount]);
+  }, [form.category_id, form.start_time, form.end_time, form.client_package_id, categories, clientPackages, packageMode, reelsCount]);
 
   // Check if selected category is Reels
   const selectedCategory = categories.find(c => c.id == form.category_id);
@@ -222,9 +226,7 @@ export default function SessionsPage() {
 
       // Handle crossing midnight
       if (form.end_time && form.start_time && form.end_time <= form.start_time) {
-        const nextDay = new Date(form.session_date);
-        nextDay.setDate(nextDay.getDate() + 1);
-        const nextDayStr = nextDay.toISOString().split('T')[0];
+        const nextDayStr = addDaysToDateString(form.session_date, 1);
         endDt = `${nextDayStr} ${form.end_time}:00`;
       }
 
@@ -512,7 +514,7 @@ export default function SessionsPage() {
               <div className="session-card-metrics">
                 <div className="session-metric-box">
                   <div className="session-metric-label">⏱️ المدة</div>
-                  <div className="session-metric-val">{Number(session.duration_hours).toFixed(2)} س</div>
+                  <div className="session-metric-val">{formatHours(session.duration_hours)} س</div>
                 </div>
                 <div className="session-metric-box">
                   <div className="session-metric-label">💵 الإجمالي</div>
@@ -536,8 +538,8 @@ export default function SessionsPage() {
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                       <div className="session-card-status-banner pkg">
-                        <span>📦 خصم: {Number(session.package_deducted_hours).toFixed(2)} س</span>
-                        <span>متبقي {remHours} / {Number(cp.total_hours)} س</span>
+                        <span>📦 خصم: {formatHours(session.package_deducted_hours)} س</span>
+                        <span>متبقي {formatHours(remHours)} / {formatHours(cp.total_hours)} س</span>
                       </div>
                       {remainingDebt > 0 ? (
                         <div className="session-card-status-banner debt">
@@ -953,16 +955,37 @@ export default function SessionsPage() {
                       </div>
                     )}
 
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label className="form-label">⏰ وقت البداية</label>
-                        <input type="time" className="form-input" value={form.start_time} onChange={(e) => setForm({...form, start_time: e.target.value})} dir="ltr" />
+                    <DurationTimeSelector
+                      startTime={form.start_time}
+                      endTime={form.end_time}
+                      onChangeTimes={(nextStart, nextEnd) => setForm((prev) => ({ ...prev, start_time: nextStart, end_time: nextEnd }))}
+                      showDurationModeToggle={!isReelsCategory}
+                      allowPresets={!isReelsCategory}
+                    />
+
+                    {packageMode !== 'normal' && form.start_time && form.end_time && (
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">📦 ساعات الخصم من الباقة</label>
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0.25"
+                          className="form-input"
+                          value={form.package_deducted_hours}
+                          onChange={(e) => setForm({ ...form, package_deducted_hours: e.target.value })}
+                          dir="ltr"
+                        />
                       </div>
-                      <div className="form-group">
-                        <label className="form-label">⏱️ وقت النهاية</label>
-                        <input type="time" className="form-input" value={form.end_time} onChange={(e) => setForm({...form, end_time: e.target.value})} dir="ltr" />
+                    )}
+
+                    {packageMode === 'normal' && !isReelsCategory && selectedCategory && computeDurationHours(form.start_time, form.end_time) > 0 && (
+                      <div className="financial-summary-strip">
+                        <div className="financial-summary-pill" style={{ background: 'var(--color-primary-soft)', color: 'var(--color-text)' }}>
+                          <span>💵 السعر المحسوب ({formatDurationArabic(computeDurationHours(form.start_time, form.end_time))})</span>
+                          <strong style={{ color: 'var(--color-primary)' }}>{estimatedTotal.toFixed(2)} ج.م</strong>
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {isReelsCategory && (
                       <div style={{ background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', borderRadius: 'var(--radius-md)', padding: 'var(--space-sm) var(--space-md)' }}>

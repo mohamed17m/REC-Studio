@@ -17,7 +17,7 @@ class PackageController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'total_hours' => 'required|numeric|min:0.5',
+            'total_hours' => 'required|numeric|min:0.25',
             'price' => 'required|numeric|min:0',
         ]);
 
@@ -40,7 +40,7 @@ class PackageController extends Controller
     {
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',
-            'total_hours' => 'sometimes|numeric|min:0.5',
+            'total_hours' => 'sometimes|numeric|min:0.25',
             'price' => 'sometimes|numeric|min:0',
             'is_active' => 'sometimes|boolean',
         ]);

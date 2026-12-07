@@ -92,16 +92,25 @@ class BookingService
         string $durationMode = 'time_range',
         ?int $unitCount = null,
         float $discount = 0,
+        ?float $packageDeductedHoursOverride = null,
     ): array {
         $usePackageOnly = $booking->client_package_id && !$booking->category_id;
         $category = null;
         $isCountBased = false;
 
         if ($usePackageOnly) {
-            if (!$actualStartTime || !$actualEndTime || $actualEndTime <= $actualStartTime) {
-                throw new \InvalidArgumentException('وقت النهاية يجب أن يكون بعد وقت البداية');
+            if ($durationMode === 'hours') {
+                $hours = (float) ($actualHours ?? 0);
+                if ($hours <= 0) {
+                    throw new \InvalidArgumentException('عدد الساعات مطلوب');
+                }
+                $duration = round($hours, 2);
+            } else {
+                if (!$actualStartTime || !$actualEndTime || $actualEndTime <= $actualStartTime) {
+                    throw new \InvalidArgumentException('وقت النهاية يجب أن يكون بعد وقت البداية');
+                }
+                $duration = $this->calculateDuration($actualStartTime, $actualEndTime);
             }
-            $duration = $this->calculateDuration($actualStartTime, $actualEndTime);
             $price = 0;
         } else {
             $category = Category::findOrFail($booking->category_id);
@@ -132,7 +141,18 @@ class BookingService
 
         if ($booking->client_package_id) {
             $clientPackage = ClientPackage::findOrFail($booking->client_package_id);
-            $packageDeductedHours = (float) ($booking->package_deducted_hours ?? $duration);
+            if ($packageDeductedHoursOverride !== null) {
+                $packageDeductedHours = round((float) $packageDeductedHoursOverride, 2);
+            } elseif (
+                $booking->package_deducted_hours !== null
+                && abs((float) $booking->package_deducted_hours - (float) $booking->duration_hours) < 0.01
+                && abs($duration - (float) $booking->duration_hours) >= 0.01
+            ) {
+                // If booking originally deducted its scheduled duration and actual duration changed (e.g. 1h -> 0.5h), follow actual duration.
+                $packageDeductedHours = $duration;
+            } else {
+                $packageDeductedHours = (float) ($booking->package_deducted_hours ?? $duration);
+            }
 
             $available = $this->getPackageRemainingHours($clientPackage);
             if ($packageDeductedHours > $available) {
@@ -175,10 +195,12 @@ class BookingService
         float $discount = 0,
         bool $createMontirTask = true,
         ?array $taskAssignments = null,
+        ?float $packageDeductedHours = null,
     ): array {
         return DB::transaction(function () use (
             $booking, $amountPaid, $conductedByUserId, $actualStartTime, $actualEndTime,
-            $actualHours, $durationMode, $unitCount, $discount, $createMontirTask, $taskAssignments
+            $actualHours, $durationMode, $unitCount, $discount, $createMontirTask, $taskAssignments,
+            $packageDeductedHours
         ) {
             $financials = $this->calculateFinancials(
                 $booking,
@@ -189,12 +211,14 @@ class BookingService
                 $durationMode,
                 $unitCount,
                 $discount,
+                $packageDeductedHours,
             );
 
             if (!$actualStartTime || !$actualEndTime) {
                 $base = Carbon::parse($booking->start_time);
                 $actualStartTime = $actualStartTime ?? $base->format('Y-m-d H:i:s');
-                $actualEndTime = $actualEndTime ?? $base->copy()->addHours((float) $financials['duration'])->format('Y-m-d H:i:s');
+                $actualMinutes = (int) round((float) $financials['duration'] * 60);
+                $actualEndTime = $actualEndTime ?? $base->copy()->addMinutes($actualMinutes)->format('Y-m-d H:i:s');
             }
 
             $packageDeductedHours = $financials['package_deducted_hours'];
